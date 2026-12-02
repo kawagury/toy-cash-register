@@ -84,12 +84,18 @@ body {
   overflow: hidden;
 }
 
-/* ありがとう等: パネル自体を 1fr 行いっぱいに伸ばし内容を中央へ */
+/* ありがとう: chrome 行なしで 1fr + footer。内容を viewport 中央へ */
+.welcome-shell-center {
+  grid-template-rows: 1fr auto;
+}
+
 .viewport-center-panel {
+  min-height: 0;
   height: 100%;
-  min-height: 100%;
+  width: 100%;
   justify-content: center;
   align-items: center;
+  place-self: stretch;
 }
 
 /* レジ画面: ヘッダー／ヒーロー／キー案内を固定し、商品リストだけ伸ばしてスクロール */

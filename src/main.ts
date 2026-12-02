@@ -1571,6 +1571,10 @@ function isWelcomeScreen(): boolean {
 
 function renderWelcome(): void {
   const s = state.screen;
+  const shellClass =
+    s.id === "thanks"
+      ? "shell welcome-shell welcome-shell-center"
+      : "shell welcome-shell";
   let body = "";
   if (s.id === "idle") {
     const guide = idleGuideText(state.settings);
@@ -1642,9 +1646,11 @@ function renderWelcome(): void {
       </div>`;
   }
 
+  const chrome =
+    s.id === "thanks" ? "" : renderSessionChrome();
   root.innerHTML = `
-    <div class="shell welcome-shell">
-      ${renderSessionChrome()}
+    <div class="${shellClass}">
+      ${chrome}
       ${body}
       <footer class="app-footer">
         <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
