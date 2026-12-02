@@ -79,5 +79,5 @@ export function clearPaymentHistory(): void {
 }
 
 export function paymentMethodLabel(method: PaymentMethod): string {
-  return method === "cash" ? "現金ごっこ" : "キャッシュレス";
+  return method === "cash" ? "現金" : "キャッシュレス";
 }
