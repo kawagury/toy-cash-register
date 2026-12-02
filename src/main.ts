@@ -19,15 +19,30 @@ import { enrichProduct } from "./lib/enrich";
 import { normalizeAndValidate } from "./lib/jan";
 import {
   createProvisional,
+  deleteProduct,
   getProduct,
+  listProducts,
+  saveManualProduct,
   seedDemoProducts,
   type Product,
 } from "./lib/master";
+import {
+  clearPaymentHistory,
+  listPayments,
+  paymentMethodLabel,
+  recordPayment,
+  type PaymentRecord,
+} from "./lib/history";
 import {
   loadSettings,
   saveSettings,
   type AppSettings,
 } from "./lib/settings";
+import {
+  clearAllAppStorage,
+  estimateStoredBytes,
+  LOCAL_STORAGE_SOFT_LIMIT_BYTES,
+} from "./lib/storage";
 import {
   playCheckout,
   playError,
@@ -35,6 +50,8 @@ import {
   speak,
   unlockAudio,
 } from "./lib/audio";
+
+type AdminTab = "settings" | "master" | "history";
 
 type Screen =
   | { id: "register" }
@@ -48,7 +65,7 @@ type Screen =
       total: number;
     }
   | { id: "qr"; phase: "show" | "processing" | "done"; qrDataUrl: string }
-  | { id: "settings" }
+  | { id: "admin"; tab: AdminTab }
   | { id: "confirm-clear" };
 
 interface AppState {
@@ -58,6 +75,8 @@ interface AppState {
   screen: Screen;
   settings: AppSettings;
   statusNote: string;
+  masterEditJan: string | null;
+  masterMessage: string;
 }
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -70,6 +89,8 @@ const state: AppState = {
   screen: { id: "register" },
   settings: loadSettings(),
   statusNote: "バーコードをスキャンしてね",
+  masterEditJan: null,
+  masterMessage: "",
 };
 
 let errorTimer: number | null = null;
@@ -99,8 +120,12 @@ function bumpFlash(kind: "ok" | "error"): void {
   }, 450);
 }
 
+function isAdminScreen(): boolean {
+  return state.screen.id === "admin";
+}
+
 function focusScan(): void {
-  if (state.screen.id === "settings") return;
+  if (isAdminScreen()) return;
   requestAnimationFrame(() => {
     hiddenInput?.focus({ preventScroll: true });
   });
@@ -108,8 +133,15 @@ function focusScan(): void {
 
 function goRegister(): void {
   state.screen = { id: "register" };
+  state.masterEditJan = null;
+  state.masterMessage = "";
   render();
   focusScan();
+}
+
+function openAdmin(tab: AdminTab = "settings"): void {
+  state.masterMessage = "";
+  setScreen({ id: "admin", tab });
 }
 
 function handleProductScan(raw: string): void {
@@ -208,7 +240,7 @@ function dispatchCommand(cmd: AppCommand): void {
         screen.id === "pay-select" ||
         screen.id === "cash" ||
         screen.id === "qr" ||
-        screen.id === "settings"
+        screen.id === "admin"
       ) {
         checkoutEpoch += 1; // 進行中の会計タイマーを無効化
         goRegister();
@@ -262,7 +294,7 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "SETTINGS": {
-      setScreen({ id: "settings" });
+      openAdmin("settings");
       return;
     }
     case "SOUND": {
@@ -280,6 +312,8 @@ function dispatchCommand(cmd: AppCommand): void {
 
 async function startQrPay(): Promise<void> {
   const epoch = ++checkoutEpoch;
+  const totals = cartTotals(state.cart);
+  const cartSnapshot = state.cart.lines.map((l) => ({ ...l }));
   const payload = `TCR:PAY:DEMO:${Date.now()}`;
   const qrDataUrl = await QRCode.toDataURL(payload, {
     errorCorrectionLevel: "M",
@@ -295,6 +329,12 @@ async function startQrPay(): Promise<void> {
     window.setTimeout(() => {
       if (epoch !== checkoutEpoch || state.screen.id !== "qr") return;
       withSound(playCheckout);
+      recordPayment({
+        method: "cashless",
+        total: totals.total,
+        itemCount: totals.itemCount,
+        lines: cartSnapshot,
+      });
       state.cart = clearCart();
       state.lastProduct = null;
       state.statusNote = "キャッシュレスごっこ完了！";
@@ -319,6 +359,16 @@ function confirmCash(): void {
   }
   const change = tenderNum - total;
   const epoch = ++checkoutEpoch;
+  const totals = cartTotals(state.cart);
+  const cartSnapshot = state.cart.lines.map((l) => ({ ...l }));
+  recordPayment({
+    method: "cash",
+    total,
+    itemCount: totals.itemCount,
+    lines: cartSnapshot,
+    tender: tenderNum,
+    change,
+  });
   // おつり表示時点でカートは清算済みにする（遅延クリアが次の取引を消さない）
   state.cart = clearCart();
   state.lastProduct = null;
@@ -363,9 +413,16 @@ function onKeyDown(e: KeyboardEvent): void {
   const target = e.target as HTMLElement | null;
   if (
     target &&
-    (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.tagName === "BUTTON") &&
     target !== hiddenInput
   ) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      goRegister();
+    }
     return;
   }
 
@@ -474,6 +531,156 @@ function renderLines(): string {
   </table>`;
 }
 
+function formatHistoryTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+function opQrHref(): string {
+  // Vite base 配下の public 資産
+  const base = import.meta.env.BASE_URL || "/";
+  return `${base}op-qr.html`;
+}
+
+function renderAdminTabs(active: AdminTab): string {
+  const tabs: { id: AdminTab; label: string }[] = [
+    { id: "settings", label: "設定" },
+    { id: "master", label: "商品マスタ" },
+    { id: "history", label: "会計履歴" },
+  ];
+  return `<div class="admin-tabs" role="tablist">
+    ${tabs
+      .map(
+        (t) =>
+          `<button type="button" class="admin-tab ${t.id === active ? "active" : ""}" data-admin-tab="${t.id}">${t.label}</button>`,
+      )
+      .join("")}
+  </div>`;
+}
+
+function renderSettingsTab(): string {
+  const st = state.settings;
+  const used = estimateStoredBytes();
+  const usedKb = Math.max(1, Math.round(used / 1024));
+  const limitMb = Math.round(LOCAL_STORAGE_SOFT_LIMIT_BYTES / (1024 * 1024));
+  return `
+    ${renderAdminTabs("settings")}
+    <form class="settings-form" id="settings-form">
+      <label class="check"><input type="checkbox" name="sound" ${st.soundEnabled ? "checked" : ""}/> 効果音</label>
+      <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
+      <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
+      <label>宅内APIのURL（空なら Pages のみ）
+        <input type="url" name="api" placeholder="http://192.168.x.x:8787/" value="${escapeAttr(st.apiBaseUrl)}" />
+      </label>
+    </form>
+    <div class="admin-actions">
+      <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作QRを印刷</a>
+      <button type="button" class="btn danger" id="btn-clear-all-storage">LocalStorageを全消去</button>
+    </div>
+    <p class="lead muted">保存量の目安: 約 ${usedKb} KB（上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
+    <p class="lead">Esc でもどる</p>
+  `;
+}
+
+function renderMasterTab(): string {
+  const products = listProducts();
+  const editing = state.masterEditJan
+    ? products.find((p) => p.jan === state.masterEditJan) ?? null
+    : null;
+  const rows =
+    products.length === 0
+      ? `<p class="lead">まだ商品がありません。</p>`
+      : `<ul class="master-list">
+      ${products
+        .map((p) => {
+          const active = p.jan === state.masterEditJan ? "active" : "";
+          return `<li class="master-item ${active}">
+            <button type="button" class="master-pick" data-edit-jan="${escapeAttr(p.jan)}">
+              <strong>${escapeHtml(p.name)}</strong>
+              <span>${escapeHtml(p.jan)} · ${formatYen(p.price)}${p.provisional ? " · 仮" : ""}</span>
+            </button>
+            <button type="button" class="btn tiny danger" data-delete-jan="${escapeAttr(p.jan)}">削除</button>
+          </li>`;
+        })
+        .join("")}
+    </ul>`;
+
+  return `
+    ${renderAdminTabs("master")}
+    <form class="settings-form master-form" id="master-form">
+      <label>JAN
+        <input type="text" name="jan" inputmode="numeric" autocomplete="off" placeholder="4901234567894" value="${escapeAttr(editing?.jan ?? "")}" ${editing ? "readonly" : ""} />
+      </label>
+      <label>商品名
+        <input type="text" name="name" maxlength="40" placeholder="おもちゃばこ" value="${escapeAttr(editing?.name ?? "")}" />
+      </label>
+      <label>価格（円）
+        <input type="number" name="price" min="0" step="1" placeholder="100" value="${editing ? String(editing.price) : ""}" />
+      </label>
+      <div class="admin-actions">
+        <button type="submit" class="btn primary">${editing ? "更新する" : "追加する"}</button>
+        ${editing ? `<button type="button" class="btn" id="btn-master-new">新規入力</button>` : ""}
+      </div>
+      ${state.masterMessage ? `<p class="form-msg">${escapeHtml(state.masterMessage)}</p>` : ""}
+    </form>
+    ${rows}
+    <p class="lead">Esc でもどる</p>
+  `;
+}
+
+function renderHistoryTab(): string {
+  const payments = listPayments(40);
+  const rows =
+    payments.length === 0
+      ? `<p class="lead">まだ会計履歴がありません。</p>`
+      : `<ul class="history-list">
+      ${payments
+        .map((p) => renderHistoryItem(p))
+        .join("")}
+    </ul>`;
+  return `
+    ${renderAdminTabs("history")}
+    <div class="admin-actions">
+      <button type="button" class="btn danger" id="btn-clear-history" ${payments.length === 0 ? "disabled" : ""}>履歴を消す</button>
+    </div>
+    ${rows}
+    <p class="lead">Esc でもどる</p>
+  `;
+}
+
+function renderHistoryItem(p: PaymentRecord): string {
+  const lines = p.lines
+    .slice(0, 4)
+    .map((l) => `${escapeHtml(l.name)}×${l.qty}`)
+    .join("、");
+  const more = p.lines.length > 4 ? "…" : "";
+  return `<li class="history-item">
+    <div class="history-head">
+      <strong>${escapeHtml(paymentMethodLabel(p.method))}</strong>
+      <span>${escapeHtml(formatHistoryTime(p.at))}</span>
+    </div>
+    <div class="history-meta">
+      <span>${formatYen(p.total)}</span>
+      <span>${p.itemCount}てん</span>
+      ${
+        p.method === "cash" && p.tender != null
+          ? `<span>あずかり ${formatYen(p.tender)} / おつり ${formatYen(p.change ?? 0)}</span>`
+          : ""
+      }
+    </div>
+    <div class="history-lines">${lines}${more}</div>
+  </li>`;
+}
+
 function renderOverlay(): string {
   const s = state.screen;
   if (s.id === "register") return "";
@@ -543,19 +750,16 @@ function renderOverlay(): string {
     </div></div>`;
   }
 
-  if (s.id === "settings") {
-    const st = state.settings;
-    return `<div class="overlay"><div class="panel">
-      <h2>せってい（保護者）</h2>
-      <form class="settings-form" id="settings-form">
-        <label class="check"><input type="checkbox" name="sound" ${st.soundEnabled ? "checked" : ""}/> 効果音</label>
-        <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
-        <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
-        <label>宅内APIのURL（空なら Pages のみ）
-          <input type="url" name="api" placeholder="http://192.168.x.x:8787/" value="${escapeAttr(st.apiBaseUrl)}" />
-        </label>
-        <p class="lead">Esc で保存してもどる</p>
-      </form>
+  if (s.id === "admin") {
+    const body =
+      s.tab === "master"
+        ? renderMasterTab()
+        : s.tab === "history"
+          ? renderHistoryTab()
+          : renderSettingsTab();
+    return `<div class="overlay"><div class="panel admin-panel">
+      <h2>保護者メニュー</h2>
+      ${body}
     </div></div>`;
   }
 
@@ -613,7 +817,7 @@ function render(): void {
 
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
-  wireSettingsForm();
+  wireAdminUi();
   focusScan();
 }
 
@@ -621,7 +825,7 @@ function wireScanInput(): void {
   if (!hiddenInput) return;
   hiddenInput.onblur = () => {
     // 設定フォーム操作中以外はフォーカス復帰
-    if (state.screen.id === "settings") return;
+    if (isAdminScreen()) return;
     window.setTimeout(focusScan, 0);
   };
   hiddenInput.onkeydown = (e) => {
@@ -644,21 +848,113 @@ function wireScanInput(): void {
   };
 }
 
-function wireSettingsForm(): void {
-  const form = root.querySelector<HTMLFormElement>("#settings-form");
-  if (!form) return;
-  const persist = () => {
-    const fd = new FormData(form);
-    state.settings = {
-      soundEnabled: fd.get("sound") === "on",
-      speechEnabled: fd.get("speech") === "on",
-      enrichmentEnabled: fd.get("enrich") === "on",
-      apiBaseUrl: String(fd.get("api") ?? "").trim(),
+function wireAdminUi(): void {
+  if (state.screen.id !== "admin") return;
+
+  root.querySelectorAll<HTMLButtonElement>("[data-admin-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.adminTab as AdminTab;
+      state.masterMessage = "";
+      setScreen({ id: "admin", tab });
+    });
+  });
+
+  const settingsForm = root.querySelector<HTMLFormElement>("#settings-form");
+  if (settingsForm) {
+    const persist = () => {
+      const fd = new FormData(settingsForm);
+      state.settings = {
+        soundEnabled: fd.get("sound") === "on",
+        speechEnabled: fd.get("speech") === "on",
+        enrichmentEnabled: fd.get("enrich") === "on",
+        apiBaseUrl: String(fd.get("api") ?? "").trim(),
+      };
+      saveSettings(state.settings);
     };
-    saveSettings(state.settings);
-  };
-  form.addEventListener("change", persist);
-  form.addEventListener("input", persist);
+    settingsForm.addEventListener("change", persist);
+    settingsForm.addEventListener("input", persist);
+  }
+
+  root.querySelector("#btn-clear-all-storage")?.addEventListener("click", () => {
+    if (
+      !window.confirm(
+        "商品マスタ・設定・会計履歴をすべて消します。よろしいですか？",
+      )
+    ) {
+      return;
+    }
+    clearAllAppStorage();
+    seedDemoProducts();
+    state.settings = loadSettings();
+    state.masterEditJan = null;
+    state.masterMessage = "LocalStorage を消してデモ商品を入れ直しました";
+    state.statusNote = "データを消したよ";
+    setScreen({ id: "admin", tab: "settings" });
+  });
+
+  const masterForm = root.querySelector<HTMLFormElement>("#master-form");
+  if (masterForm) {
+    masterForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const fd = new FormData(masterForm);
+      const result = saveManualProduct({
+        jan: String(fd.get("jan") ?? ""),
+        name: String(fd.get("name") ?? ""),
+        price: Number(fd.get("price")),
+      });
+      if (!result.ok) {
+        state.masterMessage = result.error;
+        render();
+        return;
+      }
+      state.masterEditJan = result.product.jan;
+      state.masterMessage = "保存しました";
+      state.statusNote = "商品マスタを更新したよ";
+      withSound(playSuccess);
+      render();
+    });
+  }
+
+  root.querySelector("#btn-master-new")?.addEventListener("click", () => {
+    state.masterEditJan = null;
+    state.masterMessage = "";
+    render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-edit-jan]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.masterEditJan = btn.dataset.editJan ?? null;
+      state.masterMessage = "";
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-delete-jan]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const jan = btn.dataset.deleteJan;
+      if (!jan) return;
+      const product = getProduct(jan);
+      if (
+        !window.confirm(
+          `${product?.name ?? jan}（${jan}）を削除しますか？`,
+        )
+      ) {
+        return;
+      }
+      deleteProduct(jan);
+      if (state.masterEditJan === jan) state.masterEditJan = null;
+      state.masterMessage = "削除しました";
+      state.statusNote = "商品を消したよ";
+      render();
+    });
+  });
+
+  root.querySelector("#btn-clear-history")?.addEventListener("click", () => {
+    if (!window.confirm("会計履歴をすべて消しますか？")) return;
+    clearPaymentHistory();
+    state.statusNote = "履歴を消したよ";
+    render();
+  });
 }
 
 function escapeHtml(s: string): string {
@@ -674,8 +970,16 @@ function escapeAttr(s: string): string {
 }
 
 document.addEventListener("keydown", onKeyDown);
-document.addEventListener("click", () => {
+document.addEventListener("click", (e) => {
   void unlockAudio();
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    (target.closest("input, textarea, select, button, a, label") ||
+      isAdminScreen())
+  ) {
+    return;
+  }
   focusScan();
 });
 
