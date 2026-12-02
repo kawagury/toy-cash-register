@@ -976,6 +976,65 @@ ruby.rb rp {
   margin: 0;
 }
 
+.pad-open-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  color: rgba(61, 95, 84, 0.78);
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.pad-open-btn:hover,
+.pad-open-btn:focus-visible {
+  color: var(--accent-deep);
+}
+
+.pad-guide {
+  margin: 1rem 0 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: calc(var(--radius) * 0.75);
+  background: rgba(26, 107, 82, 0.06);
+  border: 1px solid var(--line);
+}
+
+.pad-guide h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+/* 独自ハイライト枠（DOM フォーカスとは独立・スキャナ入力を奪わない） */
+[data-nav].nav-highlight {
+  outline: 0.22rem solid var(--focus);
+  outline-offset: 0.18rem;
+  box-shadow:
+    0 0 0 0.35rem rgba(240, 194, 75, 0.28),
+    0 0.35rem 0.9rem rgba(15, 68, 53, 0.18);
+  position: relative;
+  z-index: 2;
+}
+
+[data-nav].nav-highlight.nav-activate {
+  outline-color: #fff3b0;
+  box-shadow:
+    0 0 0 0.45rem rgba(255, 243, 176, 0.55),
+    0 0.2rem 0.55rem rgba(15, 68, 53, 0.25);
+  transform: scale(1.02);
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+button.choice.nav-highlight,
+button.start-btn.nav-highlight {
+  outline-offset: 0.28rem;
+}
+
 .api-attribution {
   margin: 0;
   flex: 1 1 12rem;
