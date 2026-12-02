@@ -11,23 +11,24 @@
 
 ## バージョン
 
-現行: **0.6.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.7.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
 
 | 機能 | 内容 |
 | --- | --- |
-| スキャン登録 | JAN-13 / EAN-8 / UPC-A。チェックディジット不一致はエラー（受付拒否） |
+| スキャン登録 | JAN-13 / EAN-8 / UPC-A / ISBN（978・979・ISBN-10）。チェックディジット不一致はエラー（受付拒否） |
 | 仮商品 | 未登録でも即カート。裏で外部 DB 補助（可能なら） |
 | カート | 点数・直前取消・全クリア（キーまたは操作 QR） |
 | 現金 | お預かり入力 → おつり表示 |
 | キャッシュレス | 汎用デモ QR → 約 1.5 秒の処理演出 → 完了（実決済なし） |
+| 待ち受け | 大きめの「開始」ボタン。セルフレジ時のみ「袋を台にセットして…」、通常は短い案内（設定で切替） |
 | 保護者メニュー | 設定・ローカルプロキシ案内／起動確認・商品マスタ編集・会計履歴（`,` キー） |
 | 操作コード印刷 | `/op-qr.html` に全操作を QR＋Code128 で掲載。ブラウザ印刷／PDF 保存可 |
 | 効果音 | Web Audio 合成（ライセンス安全）。読み上げは初期 OFF |
 | オフライン | 登録／仮登録済みはネットなしで動作 |
-| 外部 enrichment | **Yahoo 第一**（ローカル／宅内プロキシ）／**Open Food Facts 補助**（キー不要） |
+| 外部 enrichment | **Yahoo 第一**（プロキシ・Client ID）／**ISBN は Open Library・Google Books**（キー不要）／**OFF 補助**（キー不要） |
 
 ## LocalStorage
 
@@ -119,9 +120,20 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 | 優先 | ソース | キー | 得られるもの | 備考 |
 | --- | --- | --- | --- | --- |
 | 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（プロキシ側のみ） | 名前＋価格 | Public リポジトリ／Pages に Client ID を書かない |
+| 書籍 | Open Library → Google Books | **不要** | 本の名前（ISBN 978/979・ISBN-10） | Pages から直接可。価格は原則なし |
 | 補助 | Open Food Facts | **不要** | 主に食品名 | Pages から直接可。価格は原則なし |
 | 非採用 | Amazon Creators API | — | — | 趣味用途の常時 lookup に不向き |
 | 非採用 | バーコードどころ／モノサーチ自動取得 | — | — | 生成専用／公式 API なし |
+
+### Client ID 不要で動く経路（明示）
+
+| 経路 | 設定 | 動くこと |
+| --- | --- | --- |
+| **A. Pages のみ** | 外部DB補助 ON・**宅内API URL は空** | ISBN → Open Library／Google Books。その他 JAN → Open Food Facts |
+| **B. プロキシ（Yahoo なし）** | プロキシ起動・`YAHOO_CLIENT_ID` **未設定** | プロキシが ISBN／OFF のみ返す（Yahoo スキップ） |
+| **C. プロキシ（Yahoo あり）** | Client ID 設定済み | Yahoo 第一（名前＋価格）→ だめなら ISBN／OFF |
+
+A / B は **YJDN Client ID なし**で enrichment できます。C だけ Client ID が必要です。
 
 プロキシの置き方:
 
@@ -130,15 +142,18 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 | **ローカル Python プロキシ**（推奨・常駐サーバー不要） | 遊ぶときだけ起動したい。Docker／Portainer を置きたくない |
 | **宅内 Docker + Portainer** | 宅内に常時動かしたい。複数端末から同じプロキシを共有したい |
 
-どちらも API は同じです（`GET /health` / `GET /api/lookup?jan=…`）。
+どちらも API は同じです（`GET /health` / `GET /api/lookup?jan=…`）。`/health` は `books: true` を返します。
 
-### Open Food Facts だけ使う（キーなし・すぐ試せる）
+### キーなしですぐ試す（書籍 ISBN・食品）
 
 1. 保護者メニュー（`,`）で **外部DB補助** を ON
 2. **宅内APIのURL は空のまま**
-3. 未登録 JAN をスキャン → 食品なら名前が後から付くことがある（失敗しても仮商品のまま遊べる）
+3. 未登録コードをスキャン  
+   - **978／979 の13桁**（または ISBN-10）→ 本の名前が後から付くことがある  
+   - 食品 JAN → Open Food Facts で名前が付くことがある  
+   - 失敗しても仮商品のまま遊べる
 
-レート制限あり。大量一括取得はしないでください。データは Open Food Facts（ODbL）。
+レート制限あり。大量一括取得はしないでください。書籍データは Open Library／Google Books、食品は Open Food Facts（ODbL）。
 
 ### Yahoo を有効にする（名前＋価格・推奨）
 
@@ -252,7 +267,7 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 ## バージョン更新手順
 
 アプリの semver はルートの `package.json` の `version` です。  
-ビルド時に画面フッターへ `v0.6.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
+ビルド時に画面フッターへ `v0.7.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
 
 1. `package.json` の `"version"` を上げる。セマンティックバージョニングに従う
 2. 必要なら `npm install` で `package-lock.json` の `version` も揃える

@@ -5,14 +5,34 @@ export interface AppSettings {
   speechEnabled: boolean;
   enrichmentEnabled: boolean;
   apiBaseUrl: string;
+  /** true: セルフレジ風待受案内。false: 通常レジ（短い案内） */
+  selfCheckoutMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   speechEnabled: false, // 仕様: 読み上げ初期 OFF
   enrichmentEnabled: true,
-  apiBaseUrl: "", // 空 = Yahoo なし（キー不要の Open Food Facts のみ）
+  apiBaseUrl: "", // 空 = Yahoo なし（キー不要の ISBN／OFF）
+  selfCheckoutMode: true, // セルフレジ風を既定（保護者設定で切替）
 };
+
+/** 待ち受け画面・ステータス用の案内文 */
+export function idleGuideText(settings: AppSettings): {
+  statusNote: string;
+  panelHtml: string | null;
+} {
+  if (settings.selfCheckoutMode) {
+    return {
+      statusNote: "袋を台にセットして、開始ボタンを押してください",
+      panelHtml: "袋を台にセットして、<br />開始ボタンを押してください",
+    };
+  }
+  return {
+    statusNote: "開始ボタンを押してください",
+    panelHtml: "開始ボタンを押してください",
+  };
+}
 
 export function loadSettings(): AppSettings {
   try {

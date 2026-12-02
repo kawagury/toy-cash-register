@@ -23,7 +23,7 @@ cp local_proxy/config.local.example.json local_proxy/config.local.json
 python -m local_proxy
 ```
 
-または起動時に対話入力（空 Enter で Yahoo スキップ＝Open Food Facts のみ）:
+または起動時に対話入力（空 Enter で Yahoo スキップ＝**書籍 API／Open Food Facts のみ**・Client ID 不要）:
 
 ```bash
 python -m local_proxy
@@ -49,8 +49,9 @@ python -m local_proxy --config /path/to/config.local.json --no-prompt
 
 ## API（docker プロキシ互換）
 
-- `GET /health` → `{"ok":true,"yahoo":true|false}`
-- `GET /api/lookup?jan=4901234567894` → `{"name":"...","price":123,"source":"yahoo"}` など
+- `GET /health` → `{"ok":true,"yahoo":true|false,"books":true}`
+- `GET /api/lookup?jan=4901234567894` → Yahoo（任意）→ ISBN なら Open Library／Google Books → それ以外は OFF
+- 例: `?jan=9784101001517` → `{"name":"...","source":"openlibrary"}` など（キー不要）
 
 ## 秘密情報
 

@@ -6,10 +6,15 @@ docker/proxy と同 API:
   GET /health
   GET /api/lookup?jan=...
 
+優先順位:
+  1. Yahoo（Client ID があるとき・名前＋価格）
+  2. ISBN（978/979）なら Open Library → Google Books（キー不要）
+  3. 非 ISBN なら Open Food Facts
+
 Client ID の優先順位:
   1. 環境変数 YAHOO_CLIENT_ID
   2. ローカル設定ファイル（既定: local_proxy/config.local.json ※gitignore）
-  3. 起動時の対話入力（空 Enter なら Yahoo なし＝OFF のみ）
+  3. 起動時の対話入力（空 Enter なら Yahoo なし＝書籍／OFF のみ）
 """
 
 from __future__ import annotations
@@ -29,11 +34,13 @@ PORT = int(os.environ.get("PORT", "8787"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 CORS_ORIGIN = os.environ.get("CORS_ORIGIN", "*")
 YAHOO_TIMEOUT_SEC = 4.0
-OFF_TIMEOUT_SEC = 4.0
+LOOKUP_TIMEOUT_SEC = 4.0
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = PACKAGE_DIR / "config.local.json"
 JAN_RE = re.compile(r"^\d{8}$|^\d{12}$|^\d{13}$")
+ISBN13_BOOK_RE = re.compile(r"^97[89]\d{10}$")
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 
 _yahoo_client_id = ""
 
@@ -66,7 +73,7 @@ def resolve_yahoo_client_id(
     if interactive and sys.stdin.isatty():
         try:
             entered = input(
-                "Yahoo Client ID（空 Enter でスキップ＝Open Food Facts のみ）: "
+                "Yahoo Client ID（空 Enter でスキップ＝書籍API／Open Food Facts のみ）: "
             ).strip()
         except EOFError:
             entered = ""
@@ -84,6 +91,28 @@ def _http_get_json(url: str, timeout: float) -> Any | None:
             return json.loads(res.read().decode("utf-8"))
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, OSError):
         return None
+
+
+def _cjk_score(text: str) -> int:
+    return len(CJK_RE.findall(text or ""))
+
+
+def _format_book_name(title: str, authors: list[str] | None) -> str:
+    t = re.sub(r"\s+", " ", str(title or "")).strip()
+    if not t:
+        return ""
+    author = ""
+    if authors:
+        for a in authors:
+            a = str(a or "").strip()
+            if a:
+                author = a
+                break
+    if author:
+        combined = f"{t}（{author}）"
+        if len(combined) <= 40:
+            return combined
+    return t[:40]
 
 
 def lookup_yahoo(jan: str, client_id: str) -> dict[str, Any] | None:
@@ -130,9 +159,74 @@ def lookup_yahoo(jan: str, client_id: str) -> dict[str, Any] | None:
     }
 
 
+def lookup_open_library(isbn: str) -> dict[str, Any] | None:
+    params = urllib.parse.urlencode(
+        {"isbn": isbn, "fields": "title,author_name", "limit": "1"}
+    )
+    data = _http_get_json(
+        f"https://openlibrary.org/search.json?{params}", LOOKUP_TIMEOUT_SEC
+    )
+    if not isinstance(data, dict):
+        return None
+    docs = data.get("docs")
+    if not isinstance(docs, list) or not docs:
+        return None
+    doc = docs[0]
+    if not isinstance(doc, dict):
+        return None
+    title = doc.get("title")
+    if not title:
+        return None
+    authors = doc.get("author_name")
+    author_list = authors if isinstance(authors, list) else None
+    name = _format_book_name(str(title), author_list)
+    if not name:
+        return None
+    return {"name": name, "source": "openlibrary"}
+
+
+def lookup_google_books(isbn: str) -> dict[str, Any] | None:
+    params = urllib.parse.urlencode({"q": f"isbn:{isbn}", "maxResults": "1"})
+    data = _http_get_json(
+        f"https://www.googleapis.com/books/v1/volumes?{params}", LOOKUP_TIMEOUT_SEC
+    )
+    if not isinstance(data, dict):
+        return None
+    items = data.get("items")
+    if not isinstance(items, list) or not items:
+        return None
+    volume = items[0]
+    if not isinstance(volume, dict):
+        return None
+    info = volume.get("volumeInfo")
+    if not isinstance(info, dict):
+        return None
+    title = info.get("title")
+    if not title:
+        return None
+    authors = info.get("authors")
+    author_list = authors if isinstance(authors, list) else None
+    name = _format_book_name(str(title), author_list)
+    if not name:
+        return None
+    return {"name": name, "source": "googlebooks"}
+
+
+def lookup_book(isbn: str) -> dict[str, Any] | None:
+    ol = lookup_open_library(isbn)
+    gb = None
+    if not (ol and _cjk_score(str(ol.get("name") or "")) > 0):
+        gb = lookup_google_books(isbn)
+    if ol and gb:
+        if _cjk_score(str(gb.get("name") or "")) > _cjk_score(str(ol.get("name") or "")):
+            return gb
+        return ol
+    return ol or gb
+
+
 def lookup_off(jan: str) -> dict[str, Any] | None:
     url = f"https://world.openfoodfacts.org/api/v2/product/{urllib.parse.quote(jan)}.json"
-    data = _http_get_json(url, OFF_TIMEOUT_SEC)
+    data = _http_get_json(url, LOOKUP_TIMEOUT_SEC)
     if not isinstance(data, dict) or data.get("status") != 1:
         return None
     product = data.get("product")
@@ -155,6 +249,16 @@ def handle_lookup(jan: str, client_id: str) -> dict[str, Any] | None:
             return yahoo
     except Exception:
         pass
+
+    if ISBN13_BOOK_RE.match(jan):
+        try:
+            book = lookup_book(jan)
+            if book:
+                return book
+        except Exception:
+            pass
+        return None
+
     try:
         off = lookup_off(jan)
         if off:
@@ -165,7 +269,7 @@ def handle_lookup(jan: str, client_id: str) -> dict[str, Any] | None:
 
 
 class ProxyHandler(BaseHTTPRequestHandler):
-    server_version = "TcrLocalProxy/0.6"
+    server_version = "TcrLocalProxy/0.7"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -192,7 +296,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/health":
-            self._send_json(200, {"ok": True, "yahoo": bool(_yahoo_client_id)})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "yahoo": bool(_yahoo_client_id),
+                    "books": True,
+                },
+            )
             return
 
         if path == "/api/lookup":
@@ -257,12 +368,12 @@ def main(argv: list[str] | None = None) -> None:
     httpd = ThreadingHTTPServer((host, port), ProxyHandler)
     print(
         f"[tcr-proxy] listening on http://{host}:{port}/ "
-        f"yahoo={bool(_yahoo_client_id)}",
+        f"yahoo={bool(_yahoo_client_id)} books=true",
         flush=True,
     )
     if not _yahoo_client_id:
         print(
-            "[tcr-proxy] YAHOO_CLIENT_ID 未設定 — Open Food Facts のみ応答します",
+            "[tcr-proxy] YAHOO_CLIENT_ID 未設定 — 書籍API（ISBN）／Open Food Facts のみ応答します",
             flush=True,
         )
     try:
