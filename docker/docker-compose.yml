@@ -1,7 +1,9 @@
 # 宅内 enrichment プロキシ（Portainer 想定）
+# Yahoo 第一（名前＋価格）→ Open Food Facts 補助（キー不要）
 # 使い方:
-#   export YAHOO_CLIENT_ID=...
-#   docker compose -f docker/docker-compose.yml up -d
+#   export YAHOO_CLIENT_ID=...   # リポジトリに書かない
+#   docker compose -f docker/docker-compose.yml up -d --build
+# Portainer: Stack の Environment に YAHOO_CLIENT_ID を設定
 services:
   tcr-proxy:
     build: ./proxy

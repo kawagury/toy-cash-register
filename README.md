@@ -5,13 +5,13 @@
 - **対象**: 幼児〜小学校低学年のおままごと（実店舗の会計・決済ではありません）
 - **表示**: 縦置きモニタ前提（WIDE XGA〜FHD portrait）。タッチなし
 - **入力**: スキャナ（HID）／キーボード／操作 QR
-- **公開**: GitHub Pages 静的 UI 優先。秘密情報が要る enrichment は宅内 Docker プロキシ
+- **公開**: GitHub Pages 静的 UI 優先。Yahoo Client ID が要る enrichment は宅内 Docker プロキシ
 - **永続化**: サーバー DB なし。商品・会計履歴・設定はブラウザ **LocalStorage**
 - **Pi 専用パッケージ**: **保留**（Web／Pages 中心）
 
 ## バージョン
 
-現行: **0.2.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.3.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -27,6 +27,7 @@
 | 操作 QR 印刷 | `/op-qr.html` をブラウザ印刷（PDF 保存可） |
 | 効果音 | Web Audio 合成（ライセンス安全）。読み上げは初期 OFF |
 | オフライン | 登録／仮登録済みはネットなしで動作 |
+| 外部 enrichment | **Yahoo 第一**（宅内プロキシ）／**Open Food Facts 補助**（キー不要） |
 
 ## LocalStorage
 
@@ -107,22 +108,83 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 
 印刷用: デプロイ後の `/op-qr.html`（ローカルなら `public/op-qr.html`）。保護者メニューの「操作QRを印刷」からも開けます。専用 PDF 生成はせず、ブラウザの印刷ダイアログで PDF 保存できます。
 
-## 外部 DB 補助（任意・宅内 Docker）
+## 外部 DB 補助（enrichment）
 
-Pages 単体でも Open Food Facts（食品名・キー不要）への補助 lookup を試します。  
-Yahoo!ショッピング（名前＋価格）を使う場合は **Client ID を GitHub に置かず**、宅内プロキシ経由にします。
+方針（無料範囲）:
+
+| 優先 | ソース | キー | 得られるもの | 備考 |
+| --- | --- | --- | --- | --- |
+| 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（宅内のみ） | 名前＋価格 | Public リポジトリ／Pages に Client ID を書かない |
+| 補助 | Open Food Facts | **不要** | 主に食品名 | Pages から直接可。価格は原則なし |
+| 非採用 | Amazon Creators API | — | — | 趣味用途の常時 lookup に不向き |
+| 非採用 | バーコードどころ／モノサーチ自動取得 | — | — | 生成専用／公式 API なし |
+
+### Open Food Facts だけ使う（キーなし・すぐ試せる）
+
+1. 保護者メニュー（`,`）で **外部DB補助** を ON
+2. **宅内APIのURL は空のまま**
+3. 未登録 JAN をスキャン → 食品なら名前が後から付くことがある（失敗しても仮商品のまま遊べる）
+
+レート制限あり。大量一括取得はしないでください。データは Open Food Facts（ODbL）。
+
+### Yahoo を有効にする（名前＋価格・推奨）
+
+Client ID は **絶対にコミットしない**（`.env` / Portainer の環境変数のみ）。
+
+#### 1. YJDN で Client ID を取る
+
+1. [Yahoo!デベロッパーネットワーク](https://developer.yahoo.co.jp/) に Yahoo! JAPAN ID でログイン
+2. アプリケーションを新規登録（ショッピング商品検索 API v3 を利用するアプリ）
+3. 発行された **Client ID（アプリケーション ID）** を控える  
+   ドキュメント: [商品検索 API v3](https://developer.yahoo.co.jp/webapi/shopping/v3/itemsearch.html)
+
+#### 2. 環境変数をセットする
+
+リポジトリ直下の `.env.example` を参考に、**ホスト側**で:
 
 ```bash
-export YAHOO_CLIENT_ID=あなたのClientID
+export YAHOO_CLIENT_ID=ここにClientID（リポジトリには書かない）
+```
+
+または `docker/.env`（gitignore 済み想定）に `YAHOO_CLIENT_ID=...` を置く。
+
+#### 3. 宅内 Docker／Portainer でプロキシを起動
+
+CLI 例:
+
+```bash
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-レジの設定（`,` キー）で「宅内APIのURL」に例: `http://192.168.1.10:8787/` を入れる。
+Portainer 例:
+
+1. Stacks → Add stack（または既存スタック編集）
+2. `docker/docker-compose.yml` の内容を貼る／Git から読む
+3. 環境変数 `YAHOO_CLIENT_ID` を Portainer の Environment / Secrets に設定（画面やログに平文で晒しすぎない）
+4. Deploy。ホストの `8787` がプロキシ（LAN から到達できるようファイアウォールを確認）
+
+ヘルスチェック: `GET http://<宅内IP>:8787/health` → `{"ok":true,"yahoo":true}` なら Client ID 認識済み。
 
 API:
 
 - `GET /health`
-- `GET /api/lookup?jan=4901234567894`
+- `GET /api/lookup?jan=4901234567894`（Yahoo 優先 → だめなら OFF）
+
+#### 4. アプリ設定でプロキシ URL を指す
+
+1. レジ画面で `,` → 設定
+2. **外部DB補助** を ON
+3. **宅内APIのURL** に例: `http://192.168.1.10:8787/` を入れる（末尾 `/` ありでもなしでも可）
+4. 保存して未登録 JAN をスキャン → 裏で名前／価格が更新される
+
+Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在の注意）。届かない場合は Pi などプレイ端末から宅内 URL で静的配信する運用も可。
+
+### クレジット表示
+
+- Yahoo を使うとき（宅内 API URL 設定時）: 画面下部に **「Webサービス by Yahoo! JAPAN」**（規定クレジット・API ドキュメントへのリンク付き）
+- Open Food Facts を使うとき: 画面下部に出典（ODbL）の短い表記
+- クレジット画像／文言の改変はしないでください  
+  参考: [Yahoo! JAPAN Webサービス クレジット表示](https://developer.yahoo.co.jp/attribution/)
 
 ## デモ用 JAN
 
@@ -137,7 +199,7 @@ API:
 ## バージョン更新手順
 
 アプリの semver はルートの `package.json` の `version` です。  
-ビルド時に画面フッターへ `v0.2.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
+ビルド時に画面フッターへ `v0.3.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
 
 1. `package.json` の `"version"` を上げる。セマンティックバージョニングに従う
 2. 必要なら `npm install` で `package-lock.json` の `version` も揃える
@@ -150,10 +212,11 @@ API:
 ```
 src/           静的フロント（Vite + TypeScript）
 public/        操作QR印刷ページなど
-docker/        宅内 lookup プロキシ（任意）
+docker/        宅内 lookup プロキシ（任意・Yahoo Client ID 秘匿）
 .github/       Pages デプロイ / CI
 ```
 
 ## ライセンス
 
-MIT（効果音は Web Audio 合成のため追加アセットライセンスなし）
+MIT（効果音は Web Audio 合成のため追加アセットライセンスなし）  
+外部商品データ利用時は各サービスの利用規約・クレジットに従ってください。
