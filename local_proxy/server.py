@@ -165,7 +165,7 @@ def handle_lookup(jan: str, client_id: str) -> dict[str, Any] | None:
 
 
 class ProxyHandler(BaseHTTPRequestHandler):
-    server_version = "TcrLocalProxy/0.4"
+    server_version = "TcrLocalProxy/0.5"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
