@@ -21,7 +21,7 @@
   --radius: 1rem;
   --max-col: 46rem;
   /* ルビ注釈分の上余白（有無で行高ががたつかないよう常時確保） */
-  --ruby-reserve: 0.72em;
+  --ruby-reserve: 0.85em;
   font-size: clamp(15px, 2.2vw + 0.4vh, 22px);
 }
 
@@ -101,19 +101,35 @@ body {
 }
 
 /*
-  ルビ有無で行の高さががたつかないよう、注釈用の上余白を常に確保する。
-  （ボタン・キー案内など横並び要素向け。余白量は --ruby-reserve）
+  ルビ有無でベースラインががたつかないよう、ruby を下寄せの縦フレックスにし、
+  隣接するルビなし文字も同じ下端に揃える。
 */
-ruby {
+ruby,
+ruby.rb {
   ruby-position: over;
   ruby-align: center;
+  display: inline-flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  vertical-align: bottom;
+  line-height: 1.15;
 }
 
-ruby rt {
+ruby rt,
+ruby.rb rt {
+  display: block;
   font-size: 0.42em;
   font-weight: 700;
   line-height: 1.05;
   color: var(--ink-soft);
+  text-align: center;
+  user-select: none;
+}
+
+ruby rp,
+ruby.rb rp {
+  display: none;
 }
 
 .session-chrome {
@@ -127,8 +143,8 @@ ruby rt {
 
 .session-btn {
   font-size: 0.82rem;
-  padding: 0.4rem 0.7rem;
-  min-height: 2.55rem;
+  padding: calc(0.35rem + var(--ruby-reserve)) 0.7rem 0.4rem;
+  min-height: calc(2.55rem + var(--ruby-reserve));
 }
 
 .session-btn.staff-btn {
@@ -366,15 +382,167 @@ ruby rt {
   }
 }
 
+/* 会計後のありがとう画面 */
+.thanks-panel {
+  gap: 1.35rem;
+  position: relative;
+  overflow: hidden;
+}
+
+.thanks-burst {
+  position: absolute;
+  inset: 10% 12% auto;
+  height: 8rem;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.thanks-burst span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  animation: thanks-spark 1.8s ease-out infinite;
+}
+
+.thanks-burst span:nth-child(1) {
+  --dx: -4.2rem;
+  --dy: -2.4rem;
+  background: #f0c24b;
+  animation-delay: 0s;
+}
+.thanks-burst span:nth-child(2) {
+  --dx: 3.8rem;
+  --dy: -2.8rem;
+  background: #7bc9a6;
+  animation-delay: 0.15s;
+}
+.thanks-burst span:nth-child(3) {
+  --dx: -2.6rem;
+  --dy: 1.8rem;
+  background: #f0a060;
+  animation-delay: 0.3s;
+}
+.thanks-burst span:nth-child(4) {
+  --dx: 4.5rem;
+  --dy: 1.2rem;
+  background: #5a9fd4;
+  animation-delay: 0.45s;
+}
+.thanks-burst span:nth-child(5) {
+  --dx: 0.2rem;
+  --dy: -3.4rem;
+  background: #e88a9a;
+  animation-delay: 0.2s;
+}
+.thanks-burst span:nth-child(6) {
+  --dx: -4.8rem;
+  --dy: 0.2rem;
+  background: #9b8fd4;
+  animation-delay: 0.55s;
+}
+
+@keyframes thanks-spark {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy)))
+      scale(1.15);
+  }
+}
+
+.thanks-seal {
+  position: relative;
+  z-index: 1;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 30%, #fff8e8, #f0c24b 45%, #d4a017 100%);
+  box-shadow: 0 0.45rem 0 rgba(180, 130, 20, 0.28);
+  display: grid;
+  place-items: center;
+  animation: thanks-seal-pop 700ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+
+.thanks-seal::after {
+  content: "";
+  width: 1.35rem;
+  height: 0.7rem;
+  border-left: 0.28rem solid var(--accent-deep);
+  border-bottom: 0.28rem solid var(--accent-deep);
+  transform: rotate(-45deg) translate(0.1rem, -0.15rem);
+}
+
+@keyframes thanks-seal-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-12deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.thanks-title {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 6vw, 2.15rem);
+  font-weight: 800;
+  color: var(--accent-deep);
+  line-height: 1.4;
+  animation: thanks-title-in 650ms ease-out 120ms both;
+}
+
+@keyframes thanks-title-in {
+  0% {
+    opacity: 0;
+    transform: translateY(0.65rem);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.thanks-hint {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bag-set-bag,
   .bag-set-arrow,
-  .staff-call-pulse {
+  .staff-call-pulse,
+  .thanks-burst span,
+  .thanks-seal,
+  .thanks-title {
     animation: none;
   }
   .bag-set-bag {
     transform: translateX(-50%) translateY(0);
     opacity: 1;
+  }
+  .thanks-seal,
+  .thanks-title {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -390,23 +558,39 @@ ruby rt {
 
 .idle-start-actions {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: stretch;
+  justify-content: center;
   gap: 0.75rem;
-  width: min(100%, 28rem);
+  width: min(100%, 34rem);
 }
 
 .start-btn {
-  font-size: clamp(1.2rem, 4.4vw, 1.65rem);
+  flex: 1 1 0;
+  font-size: clamp(1.05rem, 3.6vw, 1.45rem);
   font-weight: 800;
-  padding: 1.25rem 1.5rem;
-  width: 100%;
-  min-height: 5.6rem;
+  padding: calc(1.1rem + var(--ruby-reserve)) 0.85rem 1.1rem;
+  width: auto;
+  min-width: 0;
+  min-height: 6.2rem;
   border-radius: 0.95rem;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   line-height: 1.35;
   text-wrap: balance;
+  align-items: flex-end;
   box-shadow: 0 0.35rem 0 rgba(30, 90, 60, 0.18);
+}
+
+@media (max-width: 28rem) {
+  .idle-start-actions {
+    flex-direction: column;
+    width: min(100%, 28rem);
+  }
+
+  .start-btn {
+    width: 100%;
+    min-height: 5.4rem;
+  }
 }
 
 .start-btn-bag {
@@ -429,8 +613,8 @@ ruby rt {
 
 .welcome-actions .btn {
   min-width: 7.5rem;
-  padding: 0.7rem 1.2rem;
-  min-height: 3.1rem;
+  padding: calc(0.55rem + var(--ruby-reserve)) 1.2rem 0.7rem;
+  min-height: calc(3.1rem + var(--ruby-reserve));
   font-size: 1.05rem;
 }
 
@@ -487,8 +671,17 @@ ruby rt {
   min-height: calc(1.35em + var(--ruby-reserve));
 }
 
+/* 点数＝左寄せ、合計金額＝右寄せ */
 .totals-count {
+  margin-right: auto;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.totals-amount {
   margin-left: auto;
+  justify-content: flex-end;
+  text-align: right;
 }
 
 .totals .label {
@@ -505,6 +698,7 @@ ruby rt {
   line-height: 1;
   color: var(--accent-deep);
   letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .totals .count-value {
@@ -513,6 +707,7 @@ ruby rt {
   font-size: 1rem;
   line-height: 1.1;
   padding-bottom: 0.08rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .hero {
@@ -810,17 +1005,18 @@ ruby rt {
 .choice {
   border: 2px solid var(--line);
   border-radius: var(--radius);
-  padding: 0.9rem 1rem;
+  padding: calc(0.75rem + var(--ruby-reserve)) 1rem 0.9rem;
   background: #fff;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
 }
 
 .choice strong {
   font-family: var(--font-display);
-  font-size: 1.2rem;
+  font-size: 1.15rem;
+  line-height: 1.35;
 }
 
 .choice span {
@@ -995,16 +1191,17 @@ ruby rt {
   background: #fff;
   color: var(--ink);
   border-radius: 0.65rem;
-  padding: 0.5rem 0.85rem;
-  /* ルビ込みでも足りる固定枠。余白の二重取りはしない */
-  min-height: 2.65rem;
+  /* 上にルビ余白、本文は下寄せでルビ有無のがたつきを抑える */
+  padding: calc(0.45rem + var(--ruby-reserve)) 0.85rem 0.5rem;
+  min-height: calc(2.65rem + var(--ruby-reserve));
   line-height: 1.25;
   cursor: pointer;
   text-decoration: none;
   display: inline-flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
   box-sizing: border-box;
+  text-align: center;
 }
 
 .btn.primary {
@@ -1023,6 +1220,8 @@ ruby rt {
   padding: 0.3rem 0.55rem;
   min-height: 2.1rem;
   font-size: 0.78rem;
+  /* 管理メニュー等・ルビなし想定 */
+  align-items: center;
 }
 
 .btn.link {
