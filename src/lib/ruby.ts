@@ -69,4 +69,5 @@ export const R = {
   kanryou: () => rb("完了", "かんりょう"),
   arigatou: () => "ありがとうございました",
   skip: () => rb("取消", "とりけし") + "（スキップ）",
+  sousa: () => rb("操作", "そうさ"),
 } as const;

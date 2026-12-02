@@ -1592,7 +1592,7 @@ function renderWelcome(): void {
         <div class="thanks-seal" aria-hidden="true"></div>
         <h1 class="thanks-title">${R.arigatou()}</h1>
         <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも進みます</p>
-        <p class="lead muted">Enter / 操作コードでも${R.machiuke()}へ</p>
+        <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>
       </div>`;
   } else if (s.id === "staff-call") {
     body = `<div class="welcome-panel staff-call-panel">

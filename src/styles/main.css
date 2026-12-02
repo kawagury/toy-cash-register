@@ -101,29 +101,34 @@ body {
 }
 
 /*
-  ルビ有無でベースラインががたつかないよう、ruby を下寄せの縦フレックスにし、
-  隣接するルビなし文字も同じ下端に揃える。
+  ルビ有無でベースラインががたつかないよう、rt を絶対配置して本体の行ボックスから外す。
+  隣接するルビなし文字はベース文字と同じベースラインに揃う。
+  上余白は親（.btn 等の padding-top / --ruby-reserve）側で確保する。
 */
 ruby,
 ruby.rb {
   ruby-position: over;
   ruby-align: center;
-  display: inline-flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  justify-content: flex-end;
-  vertical-align: bottom;
-  line-height: 1.15;
+  display: inline-block;
+  position: relative;
+  padding-top: var(--ruby-reserve);
+  margin-top: calc(var(--ruby-reserve) * -1);
+  line-height: inherit;
+  vertical-align: baseline;
 }
 
 ruby rt,
 ruby.rb rt {
-  display: block;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
   font-size: 0.42em;
   font-weight: 700;
   line-height: 1.05;
   color: var(--ink-soft);
   text-align: center;
+  white-space: nowrap;
   user-select: none;
 }
 

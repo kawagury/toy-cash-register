@@ -109,19 +109,23 @@
       }
       ruby {
         ruby-position: over;
-        display: inline-flex;
-        flex-direction: column-reverse;
-        align-items: center;
-        justify-content: flex-end;
-        vertical-align: bottom;
-        line-height: 1.15;
+        display: inline-block;
+        position: relative;
+        padding-top: 0.85em;
+        margin-top: -0.85em;
+        line-height: inherit;
+        vertical-align: baseline;
       }
       ruby rt {
-        display: block;
+        position: absolute;
+        left: 50%;
+        top: 0;
+        transform: translateX(-50%);
         font-size: 0.45em;
         font-weight: 700;
         line-height: 1.05;
         text-align: center;
+        white-space: nowrap;
       }
       ruby rp {
         display: none;
