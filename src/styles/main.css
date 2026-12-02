@@ -559,17 +559,19 @@ ruby.rb rp {
   width: min(100%, 22rem);
 }
 
-.start-btn {
+/* .btn より後に効かせるため .btn.start-btn で上書き（中央寄せを維持） */
+.btn.start-btn {
   flex: 1 1 0;
   font-size: clamp(1.02rem, 3.4vw, 1.28rem);
   font-weight: 800;
-  padding: calc(0.95rem + var(--ruby-reserve)) 0.85rem 0.95rem;
+  /* 上下対称 padding（ルビがたつきは許容）。テキストを幾何中心へ */
+  padding: 0.95rem 0.85rem;
   width: auto;
   min-width: 0;
+  min-height: 0;
   /* 縦＝横で正方形に近づける */
   aspect-ratio: 1 / 1;
   height: auto;
-  min-height: 0;
   border-radius: 1rem;
   letter-spacing: 0.02em;
   line-height: 1.4;
@@ -586,6 +588,7 @@ ruby.rb rp {
 .start-btn-label {
   display: block;
   width: 100%;
+  margin: 0;
   text-align: center;
   line-height: 1.45;
 }
@@ -597,7 +600,7 @@ ruby.rb rp {
     width: min(100%, 20rem);
   }
 
-  .start-btn {
+  .btn.start-btn {
     width: 100%;
     aspect-ratio: 2.2 / 1;
     min-height: 6.8rem;
