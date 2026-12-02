@@ -84,18 +84,29 @@ body {
   overflow: hidden;
 }
 
-/* ありがとう: chrome 行なしで 1fr + footer。内容を viewport 中央へ */
+/* ありがとう: フッター以外の領域で内容を絶対中央配置 */
 .welcome-shell-center {
+  position: relative;
   grid-template-rows: 1fr auto;
 }
 
+.welcome-shell-center .app-footer {
+  position: relative;
+  z-index: 2;
+}
+
 .viewport-center-panel {
+  position: absolute;
+  inset: 0;
+  /* フッター行のぶんだけ下を空け、見た目の中心を viewport 中央へ */
+  bottom: 2.1rem;
+  z-index: 1;
+  width: auto;
+  height: auto;
   min-height: 0;
-  height: 100%;
-  width: 100%;
+  margin: 0;
   justify-content: center;
   align-items: center;
-  place-self: stretch;
 }
 
 /* レジ画面: ヘッダー／ヒーロー／キー案内を固定し、商品リストだけ伸ばしてスクロール */
