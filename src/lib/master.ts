@@ -86,7 +86,7 @@ export function createProvisional(jan: string): Product {
   const price = plausiblePrice(jan);
   return upsertProduct({
     jan,
-    name: "わからない商品",
+    name: "未登録商品",
     price,
     price_source: "plausible",
     provisional: true,
@@ -148,7 +148,7 @@ export function saveManualProduct(input: ManualProductInput): ManualSaveResult {
       janResult.reason === "bad_check_digit"
         ? "JAN のチェックディジットが合いません"
         : janResult.reason === "bad_length"
-          ? "JAN のけたすうが正しくありません"
+          ? "JAN の桁数が正しくありません"
           : "JAN を正しく入力してください";
     return { ok: false, error: message };
   }

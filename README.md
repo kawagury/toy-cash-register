@@ -1,6 +1,6 @@
 # ToyCashRegister
 
-子供向けのおもちゃキャッシュレジスターです。USB バーコードスキャナで本物の JAN を読み取り、商品名・合計を大きく表示し、現金ごっこ／キャッシュレスごっこまで遊べます。
+小学校低学年向けのおもちゃキャッシュレジスターです。USB バーコードスキャナで本物の JAN を読み取り、商品名・合計を大きく表示し、現金／キャッシュレス（デモ）まで遊べます。画面文言はレジらしい語彙に寄せています。
 
 - **対象**: 幼児〜小学校低学年のおままごと（実店舗の会計・決済ではありません）
 - **表示**: 縦置きモニタ前提（WIDE XGA〜FHD portrait）。タッチなし
@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.5.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.6.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -21,10 +21,10 @@
 | スキャン登録 | JAN-13 / EAN-8 / UPC-A。チェックディジット不一致はエラー（受付拒否） |
 | 仮商品 | 未登録でも即カート。裏で外部 DB 補助（可能なら） |
 | カート | 点数・直前取消・全クリア（キーまたは操作 QR） |
-| 現金ごっこ | 預かり入力 → おつり表示 |
-| キャッシュレスごっこ | 汎用デモ QR → 約 1.5 秒の処理演出 → 完了（実決済なし） |
+| 現金 | お預かり入力 → おつり表示 |
+| キャッシュレス | 汎用デモ QR → 約 1.5 秒の処理演出 → 完了（実決済なし） |
 | 保護者メニュー | 設定・ローカルプロキシ案内／起動確認・商品マスタ編集・会計履歴（`,` キー） |
-| 操作 QR 印刷 | `/op-qr.html` をブラウザ印刷（PDF 保存可） |
+| 操作コード印刷 | `/op-qr.html` に全操作を QR＋Code128 で掲載。ブラウザ印刷／PDF 保存可 |
 | 効果音 | Web Audio 合成（ライセンス安全）。読み上げは初期 OFF |
 | オフライン | 登録／仮登録済みはネットなしで動作 |
 | 外部 enrichment | **Yahoo 第一**（ローカル／宅内プロキシ）／**Open Food Facts 補助**（キー不要） |
@@ -92,21 +92,25 @@ VITE_BASE=/ npm run dev    # ルート配信で試すとき
 chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 ```
 
-## キー／操作 QR
+## キー／操作コード（スキャナ HID）
 
-| キー | 操作 QR | 動作 |
+| キー | 操作コード（QR／Code128） | 動作 |
 | --- | --- | --- |
-| （バーコード+Enter） | — | 商品追加 |
+| `Enter`（待ち受け） | `TCR:CMD:START` | 開始する |
+| `Y` / `N` | `TCR:CMD:MEMBER:YES` / `NO` | 会員カード あり／なし |
+| （バーコード+Enter） | — | 商品追加（レジ）／会員カード読取（会員スキャン） |
 | `A` | `TCR:CMD:CHECKOUT` | お会計 |
 | `Esc` | `TCR:CMD:UNDO` | 戻る／直前1点取消 |
 | `C` | `TCR:CMD:CLEAR` | 全クリア（確認あり） |
-| `M` | `TCR:CMD:PAY:CASH` | 現金ごっこ |
-| `Q` | `TCR:CMD:PAY:QR` | キャッシュレスごっこ |
-| `Enter` | `TCR:CMD:CONFIRM` | 預かり確定など |
-| `S` | — | 効果音 ON/OFF |
-| `,` | — | 保護者メニュー |
+| `M` | `TCR:CMD:PAY:CASH` | 現金 |
+| `Q` | `TCR:CMD:PAY:QR` | キャッシュレス |
+| `Enter` | `TCR:CMD:CONFIRM` | お預かり確定など |
+| `S` | `TCR:CMD:SOUND` | 効果音 ON/OFF |
+| `,` | `TCR:CMD:SETTINGS` | 保護者メニュー |
+| `0`–`9` | `TCR:CMD:DIGIT:0` … `9` | お預かり数字 |
+| `Backspace` | `TCR:CMD:BACKSPACE` | お預かり1文字消す |
 
-印刷用: デプロイ後の `/op-qr.html`（ローカルなら `public/op-qr.html`）。保護者メニューの「操作QRを印刷」からも開けます。専用 PDF 生成はせず、ブラウザの印刷ダイアログで PDF 保存できます。
+印刷用: デプロイ後の `/op-qr.html`（ローカルなら `public/op-qr.html`）。保護者メニューの「操作コードを印刷（QR／バーコード）」から開けます。専用 PDF 生成はせず、ブラウザの印刷ダイアログで PDF 保存できます。
 
 ## 外部 DB 補助（enrichment）
 
@@ -248,7 +252,7 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 ## バージョン更新手順
 
 アプリの semver はルートの `package.json` の `version` です。  
-ビルド時に画面フッターへ `v0.5.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
+ビルド時に画面フッターへ `v0.6.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
 
 1. `package.json` の `"version"` を上げる。セマンティックバージョニングに従う
 2. 必要なら `npm install` で `package-lock.json` の `version` も揃える
@@ -260,7 +264,7 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 
 ```
 src/           静的フロント（Vite + TypeScript）
-public/        操作QR印刷ページなど
+public/        操作コード印刷ページなど
 local_proxy/   ローカル Python lookup プロキシ（任意・常駐サーバー不要）
 docker/        宅内 Docker lookup プロキシ（任意・Portainer 想定）
 .github/       Pages デプロイ / CI
