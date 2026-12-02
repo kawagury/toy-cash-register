@@ -11,7 +11,9 @@ import {
   type CartState,
 } from "./lib/cart";
 import {
+  digitFromCommand,
   isCommandPayload,
+  isDigitCommand,
   parseCommand,
   type AppCommand,
 } from "./lib/commands";
@@ -64,6 +66,9 @@ import {
 type AdminTab = "settings" | "master" | "history";
 
 type Screen =
+  | { id: "idle" }
+  | { id: "member-ask" }
+  | { id: "member-scan" }
   | { id: "register" }
   | { id: "error"; message: string }
   | { id: "pay-select" }
@@ -78,6 +83,15 @@ type Screen =
   | { id: "admin"; tab: AdminTab }
   | { id: "confirm-clear" };
 
+/** ローカルプロキシ /health の画面表示用 */
+type ProxyHealthUi = {
+  status: "idle" | "checking" | "ok" | "fail";
+  checkedAt: string | null;
+  checkedUrl: string | null;
+  yahoo: boolean | null;
+  error: string | null;
+};
+
 interface AppState {
   cart: CartState;
   lastProduct: Product | null;
@@ -85,12 +99,20 @@ interface AppState {
   screen: Screen;
   settings: AppSettings;
   statusNote: string;
+  /** 会員カード読取結果（デモ用・任意） */
+  memberId: string | null;
   masterEditJan: string | null;
   masterMessage: string;
-  /** ローカルプロキシ案内のヘルス／コピー結果メッセージ */
+  /** コピー成功など一時メッセージ */
   proxyGuideMessage: string;
-  proxyGuideBusy: boolean;
+  proxyHealth: ProxyHealthUi;
 }
+
+type AdminDomSnap = {
+  panelScroll: number;
+  listScroll: number;
+  focusSelector: string | null;
+};
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 seedDemoProducts();
@@ -99,14 +121,24 @@ const state: AppState = {
   cart: emptyCart(),
   lastProduct: null,
   flash: null,
-  screen: { id: "register" },
+  screen: { id: "idle" },
   settings: loadSettings(),
-  statusNote: "バーコードをスキャンしてね",
+  statusNote: "開始するを押してください",
+  memberId: null,
   masterEditJan: null,
   masterMessage: "",
   proxyGuideMessage: "",
-  proxyGuideBusy: false,
+  proxyHealth: {
+    status: "idle",
+    checkedAt: null,
+    checkedUrl: null,
+    yahoo: null,
+    error: null,
+  },
 };
+
+/** 保護者メニューを開く直前の画面（Esc で戻る先） */
+let screenBeforeAdmin: Screen | null = null;
 
 let errorTimer: number | null = null;
 let scanTimer: number | null = null;
@@ -119,6 +151,89 @@ let ignoreUndoUntil = 0;
 function withSound(fn: () => void): void {
   if (state.settings.soundEnabled) fn();
 }
+
+function captureAdminDomState(): AdminDomSnap | null {
+  const panel = root.querySelector<HTMLElement>(".admin-panel");
+  if (!panel) return null;
+  const active = document.activeElement as HTMLElement | null;
+  let focusSelector: string | null = null;
+  if (active && panel.contains(active)) {
+    if (active.id) focusSelector = `#${CSS.escape(active.id)}`;
+    else if (active.dataset.adminTab) {
+      focusSelector = `[data-admin-tab="${CSS.escape(active.dataset.adminTab)}"]`;
+    } else if (active.dataset.editJan) {
+      focusSelector = `[data-edit-jan="${CSS.escape(active.dataset.editJan)}"]`;
+    } else if (active.getAttribute("name")) {
+      focusSelector = `.admin-panel [name="${CSS.escape(active.getAttribute("name")!)}"]`;
+    }
+  }
+  const list = root.querySelector<HTMLElement>(".master-list, .history-list");
+  return {
+    panelScroll: panel.scrollTop,
+    listScroll: list?.scrollTop ?? 0,
+    focusSelector,
+  };
+}
+
+function restoreAdminDomState(snap: AdminDomSnap | null): void {
+  if (!snap) return;
+  const panel = root.querySelector<HTMLElement>(".admin-panel");
+  if (panel) panel.scrollTop = snap.panelScroll;
+  const list = root.querySelector<HTMLElement>(".master-list, .history-list");
+  if (list) list.scrollTop = snap.listScroll;
+  requestAnimationFrame(() => {
+    if (snap.focusSelector) {
+      const el = root.querySelector<HTMLElement>(snap.focusSelector);
+      if (el) {
+        el.focus({ preventScroll: true });
+        return;
+      }
+    }
+    // フォーカス喪失時はアクティブタブへ（スクロールジャンプ防止）
+    if (isAdminScreen()) {
+      root
+        .querySelector<HTMLElement>(".admin-tab.active")
+        ?.focus({ preventScroll: true });
+    }
+  });
+}
+
+function buildAdminOverlayHtml(settled: boolean): string {
+  if (state.screen.id !== "admin") return "";
+  const s = state.screen;
+  const body =
+    s.tab === "master"
+      ? renderMasterTab()
+      : s.tab === "history"
+        ? renderHistoryTab()
+        : renderSettingsTab();
+  const settledClass = settled ? " is-settled" : "";
+  return `<div class="overlay${settledClass}"><div class="panel admin-panel">
+      <h2>保護者メニュー</h2>
+      ${body}
+    </div></div>`;
+}
+
+/** 管理メニュー内の更新はシェルを壊さずオーバーレイだけ差し替える */
+function tryPatchAdmin(): boolean {
+  if (state.screen.id !== "admin") return false;
+  const shell = root.querySelector(".shell");
+  if (!shell || !root.querySelector(".admin-panel")) return false;
+
+  const snap = captureAdminDomState();
+  const brandSmall = root.querySelector(".brand small");
+  if (brandSmall) brandSmall.textContent = state.statusNote;
+
+  const html = buildAdminOverlayHtml(true);
+  const overlay = root.querySelector(".overlay");
+  if (overlay) overlay.outerHTML = html;
+  else shell.insertAdjacentHTML("beforeend", html);
+
+  wireAdminUi();
+  restoreAdminDomState(snap);
+  return true;
+}
+
 
 function setScreen(screen: Screen): void {
   state.screen = screen;
@@ -154,9 +269,64 @@ function goRegister(): void {
   focusScan();
 }
 
+function goIdle(): void {
+  checkoutEpoch += 1;
+  state.cart = clearCart();
+  state.lastProduct = null;
+  state.memberId = null;
+  state.masterEditJan = null;
+  state.masterMessage = "";
+  state.flash = null;
+  state.statusNote = "開始するを押してください";
+  state.screen = { id: "idle" };
+  render();
+  focusScan();
+}
+
+function startSession(): void {
+  state.cart = clearCart();
+  state.lastProduct = null;
+  state.memberId = null;
+  state.statusNote = "会員カードの有無を確認してください";
+  setScreen({ id: "member-ask" });
+}
+
+function beginProductScan(): void {
+  state.statusNote = state.memberId
+    ? "会員を確認しました。商品をスキャンしてください"
+    : "商品をスキャンしてください";
+  goRegister();
+}
+
+function acceptMemberCard(raw: string): void {
+  const id = raw.trim().slice(0, 32);
+  if (!id) return;
+  state.memberId = id;
+  state.statusNote = "会員カードを読み取りました";
+  withSound(playSuccess);
+  beginProductScan();
+}
+
 function openAdmin(tab: AdminTab = "settings"): void {
+  if (state.screen.id !== "admin") {
+    screenBeforeAdmin = state.screen;
+  }
   state.masterMessage = "";
   setScreen({ id: "admin", tab });
+}
+
+function leaveAdmin(): void {
+  const prev = screenBeforeAdmin;
+  screenBeforeAdmin = null;
+  state.masterEditJan = null;
+  state.masterMessage = "";
+  if (prev && prev.id !== "admin") {
+    state.screen = prev;
+    render();
+    focusScan();
+    return;
+  }
+  goIdle();
 }
 
 function handleProductScan(raw: string): void {
@@ -164,10 +334,10 @@ function handleProductScan(raw: string): void {
   if (!result.ok) {
     const message =
       result.reason === "bad_check_digit"
-        ? "このバーコードはよめなかったよ（チェックが合わない）"
+        ? "このバーコードは読み取れませんでした（チェックディジット不一致）"
         : result.reason === "bad_length"
-          ? "このバーコードはよめなかったよ（けたすうがちがう）"
-          : "このバーコードはよめなかったよ";
+          ? "このバーコードは読み取れませんでした（桁数が違います）"
+          : "このバーコードは読み取れませんでした";
     withSound(playError);
     bumpFlash("error");
     if (errorTimer) window.clearTimeout(errorTimer);
@@ -181,11 +351,11 @@ function handleProductScan(raw: string): void {
   let product = getProduct(result.normalized);
   if (!product) {
     product = createProvisional(result.normalized);
-    state.statusNote = "わからない商品を仮とうろくしたよ";
+    state.statusNote = "未登録商品を仮登録しました";
   } else {
     state.statusNote = product.provisional
-      ? "仮の商品だよ"
-      : "商品をとうろくしたよ";
+      ? "仮登録の商品です"
+      : "商品を登録しました";
   }
 
   state.cart = addProduct(state.cart, product);
@@ -202,7 +372,7 @@ function handleProductScan(raw: string): void {
     state.cart = updateLineProduct(state.cart, updated);
     if (state.lastProduct?.jan === updated.jan) {
       state.lastProduct = updated;
-      state.statusNote = "名前／ねだんをみつけたよ";
+      state.statusNote = "名前・価格を取得しました";
     }
     render();
   });
@@ -219,17 +389,62 @@ function dismissError(): void {
   }
 }
 
+function appendCashDigits(digits: string): void {
+  if (state.screen.id !== "cash" || state.screen.change !== null) return;
+  if (!/^\d+$/.test(digits)) return;
+  setScreen({
+    id: "cash",
+    tender: (state.screen.tender + digits).slice(0, 8),
+    change: null,
+    total: state.screen.total,
+  });
+}
+
+function cashBackspace(): void {
+  if (state.screen.id !== "cash" || state.screen.change !== null) return;
+  setScreen({
+    id: "cash",
+    tender: state.screen.tender.slice(0, -1),
+    change: null,
+    total: state.screen.total,
+  });
+}
+
 function dispatchCommand(cmd: AppCommand): void {
   const screen = state.screen;
 
+  if (isDigitCommand(cmd)) {
+    appendCashDigits(digitFromCommand(cmd));
+    return;
+  }
+
   switch (cmd) {
+    case "START": {
+      if (screen.id === "idle") startSession();
+      return;
+    }
+    case "MEMBER:YES": {
+      if (screen.id === "member-ask") {
+        state.statusNote = "会員カードをスキャンしてください";
+        setScreen({ id: "member-scan" });
+      }
+      return;
+    }
+    case "MEMBER:NO": {
+      if (screen.id === "member-ask") beginProductScan();
+      return;
+    }
+    case "BACKSPACE": {
+      cashBackspace();
+      return;
+    }
     case "CHECKOUT": {
       if (screen.id === "error") {
         dismissError();
       }
       if (state.screen.id === "register") {
         if (cartTotals(state.cart).itemCount === 0) {
-          state.statusNote = "商品がまだないよ";
+          state.statusNote = "カートに商品がありません";
           render();
           return;
         }
@@ -238,7 +453,7 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "UNDO": {
-      // エラー表示中の Esc は「もどる」のみ（カート取消しない）
+      // エラー表示中の Esc は「戻る」のみ（カート取消しない）
       if (screen.id === "error") {
         dismissError();
         return;
@@ -247,30 +462,54 @@ function dispatchCommand(cmd: AppCommand): void {
       if (performance.now() < ignoreUndoUntil) {
         return;
       }
+      if (screen.id === "idle") {
+        return;
+      }
+      if (screen.id === "member-ask") {
+        goIdle();
+        return;
+      }
+      if (screen.id === "member-scan") {
+        state.statusNote = "会員カードの有無を確認してください";
+        setScreen({ id: "member-ask" });
+        return;
+      }
       if (screen.id === "confirm-clear") {
         goRegister();
+        return;
+      }
+      if (screen.id === "admin") {
+        checkoutEpoch += 1;
+        leaveAdmin();
         return;
       }
       if (
         screen.id === "pay-select" ||
         screen.id === "cash" ||
-        screen.id === "qr" ||
-        screen.id === "admin"
+        screen.id === "qr"
       ) {
         checkoutEpoch += 1; // 進行中の会計タイマーを無効化
         goRegister();
         return;
       }
-      state.cart = undoLast(state.cart);
-      state.statusNote = "ひとつ取り消したよ";
-      render();
+      // レジ: 空カートなら会計終了→待ち受け、あれば1点取消
+      if (screen.id === "register") {
+        if (state.cart.lines.length === 0) {
+          goIdle();
+          return;
+        }
+        state.cart = undoLast(state.cart);
+        state.statusNote = "1点取り消しました";
+        render();
+        return;
+      }
       return;
     }
     case "CLEAR": {
       if (screen.id === "confirm-clear") {
         state.cart = clearCart();
         state.lastProduct = null;
-        state.statusNote = "カートを空にしたよ";
+        state.statusNote = "カートをクリアしました";
         goRegister();
         return;
       }
@@ -298,12 +537,14 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CONFIRM": {
-      if (screen.id === "cash") {
+      if (screen.id === "idle") {
+        startSession();
+      } else if (screen.id === "cash") {
         confirmCash();
       } else if (screen.id === "confirm-clear") {
         state.cart = clearCart();
         state.lastProduct = null;
-        state.statusNote = "カートを空にしたよ";
+        state.statusNote = "カートをクリアしました";
         goRegister();
       }
       return;
@@ -352,11 +593,12 @@ async function startQrPay(): Promise<void> {
       });
       state.cart = clearCart();
       state.lastProduct = null;
-      state.statusNote = "キャッシュレスごっこ完了！";
+      state.memberId = null;
+      state.statusNote = "キャッシュレス支払いが完了しました";
       setScreen({ id: "qr", phase: "done", qrDataUrl });
       window.setTimeout(() => {
         if (epoch !== checkoutEpoch) return;
-        if (state.screen.id === "qr") goRegister();
+        if (state.screen.id === "qr") goIdle();
       }, 1600);
     }, 1500);
   }, 700);
@@ -367,7 +609,7 @@ function confirmCash(): void {
   const total = state.screen.total;
   const tenderNum = Number(state.screen.tender || "0");
   if (!Number.isFinite(tenderNum) || tenderNum < total) {
-    state.statusNote = "あずかり金額が足りないよ";
+    state.statusNote = "お預かり金額が不足しています";
     withSound(playError);
     render();
     return;
@@ -387,6 +629,7 @@ function confirmCash(): void {
   // おつり表示時点でカートは清算済みにする（遅延クリアが次の取引を消さない）
   state.cart = clearCart();
   state.lastProduct = null;
+  state.memberId = null;
   setScreen({
     id: "cash",
     tender: String(tenderNum),
@@ -397,8 +640,8 @@ function confirmCash(): void {
   speak(`おつりは ${change} 円です`, state.settings.speechEnabled);
   window.setTimeout(() => {
     if (epoch !== checkoutEpoch) return;
-    state.statusNote = "ありがとう！またあそぼう";
-    if (state.screen.id === "cash") goRegister();
+    state.statusNote = "ありがとうございました";
+    if (state.screen.id === "cash") goIdle();
   }, 2200);
 }
 
@@ -411,13 +654,29 @@ function onScanLine(text: string): void {
     const cmd = parseCommand(value);
     if (cmd) dispatchCommand(cmd);
     else {
-      state.statusNote = "知らない操作QRだよ";
+      state.statusNote = "不明な操作コードです";
       render();
     }
     return;
   }
 
-  // 会計画面の数字入力はキー側で処理。スキャナの商品はレジ画面で受け付ける。
+  // 会員カード読取
+  if (state.screen.id === "member-scan") {
+    acceptMemberCard(value);
+    return;
+  }
+
+  // 現金画面: スキャナからの数字列もお預かりに反映（HID）
+  if (
+    state.screen.id === "cash" &&
+    state.screen.change === null &&
+    /^\d{1,8}$/.test(value)
+  ) {
+    appendCashDigits(value);
+    return;
+  }
+
+  // 商品 JAN はレジ／エラー画面で受け付ける
   if (state.screen.id === "register" || state.screen.id === "error") {
     handleProductScan(value);
   }
@@ -436,7 +695,7 @@ function onKeyDown(e: KeyboardEvent): void {
   ) {
     if (e.key === "Escape") {
       e.preventDefault();
-      goRegister();
+      dispatchCommand("UNDO");
     }
     return;
   }
@@ -445,7 +704,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
   if (e.key === "Escape") {
     e.preventDefault();
-    // OS のキーリピートで「もどる」直後に取消が走らないようにする
+    // OS のキーリピートで「戻る」直後に取消が走らないようにする
     if (e.repeat) return;
     dispatchCommand("UNDO");
     return;
@@ -453,7 +712,11 @@ function onKeyDown(e: KeyboardEvent): void {
 
   if (e.key === "Enter") {
     // スキャン確定は input の keydown / change で処理
-    if (state.screen.id === "cash" || state.screen.id === "confirm-clear") {
+    if (
+      state.screen.id === "idle" ||
+      state.screen.id === "cash" ||
+      state.screen.id === "confirm-clear"
+    ) {
       e.preventDefault();
       dispatchCommand("CONFIRM");
     }
@@ -486,6 +749,19 @@ function onKeyDown(e: KeyboardEvent): void {
         change: null,
         total: state.screen.total,
       });
+      return;
+    }
+  }
+
+  if (state.screen.id === "member-ask") {
+    if (key === "Y") {
+      e.preventDefault();
+      dispatchCommand("MEMBER:YES");
+      return;
+    }
+    if (key === "N") {
+      e.preventDefault();
+      dispatchCommand("MEMBER:NO");
       return;
     }
   }
@@ -526,7 +802,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
 function renderLines(): string {
   if (state.cart.lines.length === 0) {
-    return `<p class="lead">まだ商品がないよ。スキャンしてね。</p>`;
+    return `<p class="lead">カートは空です。バーコードをスキャンしてください。</p>`;
   }
   const rows = state.cart.lines
     .slice(0, 8)
@@ -582,6 +858,73 @@ function renderAdminTabs(active: AdminTab): string {
   </div>`;
 }
 
+function formatProxyCheckTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+function renderProxyHealthCard(): string {
+  const h = state.proxyHealth;
+  const badge =
+    h.status === "checking"
+      ? `<span class="proxy-badge checking">確認中</span>`
+      : h.status === "ok"
+        ? `<span class="proxy-badge ok">接続成功</span>`
+        : h.status === "fail"
+          ? `<span class="proxy-badge fail">接続失敗</span>`
+          : `<span class="proxy-badge idle">未確認</span>`;
+
+  const timeLine = h.checkedAt
+    ? `<div>最終確認: <time datetime="${escapeAttr(h.checkedAt)}">${escapeHtml(formatProxyCheckTime(h.checkedAt))}</time>（日本時間）</div>`
+    : `<div>最終確認: —</div>`;
+
+  let yahooLine = "";
+  if (h.status === "ok" || h.yahoo != null) {
+    const yahooLabel =
+      h.yahoo === true
+        ? "利用可（Client ID 認識）"
+        : h.yahoo === false
+          ? "未設定（Open Food Facts のみ）"
+          : "—";
+    yahooLine = `<div>Yahoo (/health): ${yahooLabel}</div>`;
+  }
+
+  const urlLine = h.checkedUrl
+    ? `<div class="proxy-status-url">確認先: <code>${escapeHtml(h.checkedUrl)}</code></div>`
+    : "";
+
+  const errLine =
+    h.status === "fail" && h.error
+      ? `<div class="proxy-status-error">${escapeHtml(h.error)}</div>`
+      : h.status === "idle"
+        ? `<div class="muted">「起動確認」を押すと結果をここに表示します。</div>`
+        : "";
+
+  const notice = state.proxyGuideMessage
+    ? `<p class="form-msg proxy-guide-msg">${escapeHtml(state.proxyGuideMessage)}</p>`
+    : "";
+
+  return `<div class="proxy-status" data-status="${h.status}" role="status" aria-live="polite">
+    <div class="proxy-status-head">${badge}</div>
+    ${timeLine}
+    ${yahooLine}
+    ${urlLine}
+    ${errLine}
+    ${notice}
+  </div>`;
+}
+
 function renderSettingsTab(): string {
   const st = state.settings;
   const used = estimateStoredBytes();
@@ -627,25 +970,21 @@ function renderSettingsTab(): string {
       <p class="lead muted">Client ID の入れ方: <code>export YAHOO_CLIENT_ID=…</code>（Win: <code>set</code> / PowerShell <code>$env:</code>）、または example をコピーした <code>config.local.json</code>。空のまま起動すると Open Food Facts のみ。</p>
 
       <div class="proxy-health">
-        <p class="lead muted">確認先: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
+        <p class="lead muted">確認先（空なら既定）: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
         <div class="admin-actions">
-          <button type="button" class="btn primary" id="btn-proxy-health" ${state.proxyGuideBusy ? "disabled" : ""}>${state.proxyGuideBusy ? "確認中…" : "起動確認（/health）"}</button>
+          <button type="button" class="btn primary" id="btn-proxy-health" ${state.proxyHealth.status === "checking" ? "disabled" : ""}>${state.proxyHealth.status === "checking" ? "確認中…" : "起動確認（/health）"}</button>
           <button type="button" class="btn" id="btn-proxy-apply-default">既定URLを保存して補助ON</button>
         </div>
-        ${
-          state.proxyGuideMessage
-            ? `<p class="form-msg proxy-guide-msg" role="status">${escapeHtml(state.proxyGuideMessage)}</p>`
-            : ""
-        }
+        ${renderProxyHealthCard()}
       </div>
     </section>
 
     <div class="admin-actions">
-      <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作QRを印刷</a>
+      <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作コードを印刷（QR／バーコード）</a>
       <button type="button" class="btn danger" id="btn-clear-all-storage">LocalStorageを全消去</button>
     </div>
     <p class="lead muted">保存量の目安: 約 ${usedKb} KB（上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
-    <p class="lead">Esc でもどる</p>
+    <p class="lead">Esc で戻る</p>
   `;
 }
 
@@ -709,7 +1048,7 @@ function renderMasterTab(): string {
       ${state.masterMessage ? `<p class="form-msg">${escapeHtml(state.masterMessage)}</p>` : ""}
     </form>
     ${rows}
-    <p class="lead">Esc でもどる</p>
+    <p class="lead">Esc で戻る</p>
   `;
 }
 
@@ -729,7 +1068,7 @@ function renderHistoryTab(): string {
       <button type="button" class="btn danger" id="btn-clear-history" ${payments.length === 0 ? "disabled" : ""}>履歴を消す</button>
     </div>
     ${rows}
-    <p class="lead">Esc でもどる</p>
+    <p class="lead">Esc で戻る</p>
   `;
 }
 
@@ -746,15 +1085,75 @@ function renderHistoryItem(p: PaymentRecord): string {
     </div>
     <div class="history-meta">
       <span>${formatYen(p.total)}</span>
-      <span>${p.itemCount}てん</span>
+      <span>${p.itemCount}点</span>
       ${
         p.method === "cash" && p.tender != null
-          ? `<span>あずかり ${formatYen(p.tender)} / おつり ${formatYen(p.change ?? 0)}</span>`
+          ? `<span>お預かり ${formatYen(p.tender)} / おつり ${formatYen(p.change ?? 0)}</span>`
           : ""
       }
     </div>
     <div class="history-lines">${lines}${more}</div>
   </li>`;
+}
+
+function isWelcomeScreen(): boolean {
+  const id = state.screen.id;
+  return id === "idle" || id === "member-ask" || id === "member-scan";
+}
+
+function renderWelcome(): void {
+  const s = state.screen;
+  let body = "";
+  if (s.id === "idle") {
+    body = `<div class="welcome-panel">
+        <p class="brand-mark">ToyCashRegister</p>
+        <button type="button" class="btn primary start-btn" id="btn-start">開始する</button>
+      </div>`;
+  } else if (s.id === "member-ask") {
+    body = `<div class="welcome-panel">
+        <h1>会員カードはお持ちですか？</h1>
+        <div class="welcome-actions">
+          <button type="button" class="btn primary" id="btn-member-yes">はい</button>
+          <button type="button" class="btn" id="btn-member-no">いいえ</button>
+        </div>
+        <p class="lead muted">キー <kbd>Y</kbd> / <kbd>N</kbd> · 操作コード可</p>
+      </div>`;
+  } else if (s.id === "member-scan") {
+    body = `<div class="welcome-panel">
+        <h1>会員カードをスキャン</h1>
+        <p class="lead">カードのバーコードを読み取ってください</p>
+        <p class="lead muted">Esc で戻る</p>
+      </div>`;
+  }
+
+  root.innerHTML = `
+    <div class="shell welcome-shell">
+      ${body}
+      <footer class="app-footer">
+        <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
+      </footer>
+      <input class="scan-input" id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </div>
+  `;
+  hiddenInput = root.querySelector("#scan-input");
+  wireScanInput();
+  wireWelcomeUi();
+  focusScan();
+}
+
+function wireWelcomeUi(): void {
+  root.querySelector("#btn-start")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("START");
+  });
+  root.querySelector("#btn-member-yes")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("MEMBER:YES");
+  });
+  root.querySelector("#btn-member-no")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("MEMBER:NO");
+  });
 }
 
 function renderOverlay(): string {
@@ -763,9 +1162,9 @@ function renderOverlay(): string {
 
   if (s.id === "error") {
     return `<div class="overlay"><div class="panel error-panel">
-      <h2>よめなかったよ</h2>
+      <h2>読み取れませんでした</h2>
       <p class="big">${escapeHtml(s.message)}</p>
-      <p class="lead">Esc でもどる</p>
+      <p class="lead">Esc で戻る</p>
     </div></div>`;
   }
 
@@ -774,22 +1173,22 @@ function renderOverlay(): string {
     return `<div class="overlay"><div class="panel">
       <h2>お会計</h2>
       <p class="big">${formatYen(total)}</p>
-      <p class="lead">払い方を選んでね</p>
+      <p class="lead">お支払い方法を選んでください</p>
       <div class="choices">
-        <div class="choice"><strong>現金ごっこ</strong><span>キー <kbd>M</kbd> / 操作QR</span></div>
-        <div class="choice"><strong>キャッシュレスごっこ</strong><span>キー <kbd>Q</kbd> / 操作QR</span></div>
+        <div class="choice"><strong>現金</strong><span>キー <kbd>M</kbd> / 操作QR</span></div>
+        <div class="choice"><strong>キャッシュレス</strong><span>キー <kbd>Q</kbd> / 操作QR</span></div>
       </div>
-      <p class="lead">Esc でもどる</p>
+      <p class="lead">Esc で戻る</p>
     </div></div>`;
   }
 
   if (s.id === "cash") {
     const tender = s.tender ? Number(s.tender) : 0;
     return `<div class="overlay"><div class="panel">
-      <h2>現金ごっこ</h2>
+      <h2>現金</h2>
       <div class="cash-math">
         <div class="row"><span>合計</span><strong>${formatYen(s.total)}</strong></div>
-        <div class="row"><span>あずかり</span><strong>${s.tender ? formatYen(tender) : "—"}</strong></div>
+        <div class="row"><span>お預かり</span><strong>${s.tender ? formatYen(tender) : "—"}</strong></div>
         ${
           s.change !== null
             ? `<div class="row change"><span>おつり</span><span>${formatYen(s.change)}</span></div>`
@@ -797,7 +1196,7 @@ function renderOverlay(): string {
         }
       </div>
       <div class="tender-display">${escapeHtml(s.tender || "0")}</div>
-      <p class="lead">数字キーであずかり金額 → Enter で確定</p>
+      <p class="lead">数字キーでお預かり金額 → Enter で確定</p>
     </div></div>`;
   }
 
@@ -806,43 +1205,42 @@ function renderOverlay(): string {
       s.phase === "show"
         ? "このコードをかざすイメージ"
         : s.phase === "processing"
-          ? "しょりちゅう…"
-          : "かんりょう！";
+          ? "処理中…"
+          : "完了";
     return `<div class="overlay"><div class="panel">
-      <h2>キャッシュレスごっこ</h2>
+      <h2>キャッシュレス</h2>
       <div class="qr-wrap">
         <div class="qr-frame"><img alt="お支払い用のデモQR" src="${s.qrDataUrl}" /></div>
         <div class="qr-caption">${phaseLabel}</div>
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
-        <p class="status-msg">※じっさいの決済はしません</p>
+        <p class="status-msg">※実際の決済は行いません（デモ）</p>
       </div>
     </div></div>`;
   }
 
   if (s.id === "confirm-clear") {
     return `<div class="overlay"><div class="panel">
-      <h2>ぜんぶ消す？</h2>
-      <p class="lead">もういちど <kbd>C</kbd> または Enter / 操作QRで消す。Esc でキャンセル。</p>
+      <h2>カートをクリアしますか？</h2>
+      <p class="lead">もう一度 <kbd>C</kbd> または Enter / 操作QRでクリア。Esc でキャンセル。</p>
     </div></div>`;
   }
 
   if (s.id === "admin") {
-    const body =
-      s.tab === "master"
-        ? renderMasterTab()
-        : s.tab === "history"
-          ? renderHistoryTab()
-          : renderSettingsTab();
-    return `<div class="overlay"><div class="panel admin-panel">
-      <h2>保護者メニュー</h2>
-      ${body}
-    </div></div>`;
+    // 初回表示のみ入場アニメ。以降のパッチは is-settled
+    return buildAdminOverlayHtml(false);
   }
 
   return "";
 }
 
 function render(): void {
+  // 管理メニュー内の操作では全画面 remount を避け、ちらつき・フォーカスロスト・スクロールジャンプを抑止
+  if (tryPatchAdmin()) return;
+  if (isWelcomeScreen()) {
+    renderWelcome();
+    return;
+  }
+
   const { total, itemCount } = cartTotals(state.cart);
   const product = state.lastProduct;
   const flashClass =
@@ -856,25 +1254,30 @@ function render(): void {
       </div>
       <section class="totals ${flashClass}">
         <div class="row">
-          <span class="label">ごうけい</span>
+          <span class="label">合計</span>
           <span class="total-value">${formatYen(total)}</span>
         </div>
         <div class="row">
-          <span class="label">てんすう</span>
-          <span class="count-value">${itemCount}てん</span>
+          <span class="label">点数</span>
+          <span class="count-value">${itemCount}点</span>
         </div>
       </section>
       <section class="hero ${flashClass}">
-        <div class="eyebrow">さいごにスキャンした商品</div>
-        <div class="product-name">${product ? escapeHtml(product.name) : "スキャンしてね"}</div>
+        <div class="eyebrow">直前の商品</div>
+        <div class="product-name">${product ? escapeHtml(product.name) : "スキャン待ち"}</div>
         ${
           product
             ? `<div class="product-meta">
-                <span>たんか <strong>${formatYen(product.price)}</strong></span>
+                <span>単価 <strong>${formatYen(product.price)}</strong></span>
                 <span>JAN ${escapeHtml(product.jan)}</span>
-                ${product.provisional ? `<span class="badge">かりしょうひん</span>` : ""}
+                ${product.provisional ? `<span class="badge">仮商品</span>` : ""}
               </div>`
-            : `<div class="product-meta"><span>バーコードスキャナかキーボードでどうぞ</span></div>`
+            : `<div class="product-meta"><span>バーコードスキャナまたはキーボードで入力</span></div>`
+        }
+        ${
+          state.memberId
+            ? `<div class="member-chip">会員 <code>${escapeHtml(state.memberId)}</code></div>`
+            : ""
         }
       </section>
       <section class="lines">${renderLines()}</section>
@@ -968,7 +1371,7 @@ function wireAdminUi(): void {
     state.masterEditJan = null;
     state.masterMessage = "LocalStorage を消してデモ商品を入れ直しました";
     state.proxyGuideMessage = "";
-    state.statusNote = "データを消したよ";
+    state.statusNote = "データを消去しました";
     setScreen({ id: "admin", tab: "settings" });
   });
 
@@ -991,7 +1394,7 @@ function wireAdminUi(): void {
       }
       state.masterEditJan = result.product.jan;
       state.masterMessage = "保存しました";
-      state.statusNote = "商品マスタを更新したよ";
+      state.statusNote = "商品マスタを更新しました";
       withSound(playSuccess);
       render();
     });
@@ -1026,7 +1429,7 @@ function wireAdminUi(): void {
       deleteProduct(jan);
       if (state.masterEditJan === jan) state.masterEditJan = null;
       state.masterMessage = "削除しました";
-      state.statusNote = "商品を消したよ";
+      state.statusNote = "商品を削除しました";
       render();
     });
   });
@@ -1034,7 +1437,7 @@ function wireAdminUi(): void {
   root.querySelector("#btn-clear-history")?.addEventListener("click", () => {
     if (!window.confirm("会計履歴をすべて消しますか？")) return;
     clearPaymentHistory();
-    state.statusNote = "履歴を消したよ";
+    state.statusNote = "履歴を消去しました";
     render();
   });
 }
@@ -1075,27 +1478,44 @@ function wireProxyGuideUi(): void {
   root.querySelector("#btn-proxy-apply-default")?.addEventListener("click", () => {
     applyLocalProxySettings(DEFAULT_LOCAL_PROXY_URL);
     state.proxyGuideMessage = `宅内API URL を ${DEFAULT_LOCAL_PROXY_URL} に保存し、外部DB補助を ON にしました（起動確認は別ボタン）`;
-    state.statusNote = "プロキシURLを保存したよ";
+    state.statusNote = "プロキシURLを保存しました";
     render();
   });
 
   root.querySelector("#btn-proxy-health")?.addEventListener("click", () => {
     void (async () => {
-      state.proxyGuideBusy = true;
-      state.proxyGuideMessage = "起動確認中…";
+      state.proxyGuideMessage = "";
+      state.proxyHealth = {
+        ...state.proxyHealth,
+        status: "checking",
+        error: null,
+      };
       render();
       const result = await checkProxyHealth(state.settings.apiBaseUrl);
-      state.proxyGuideBusy = false;
+      const checkedAt = new Date().toISOString();
       if (result.ok) {
         applyLocalProxySettings(result.checkedUrl);
-        const yahooNote = result.yahoo
-          ? "Yahoo Client ID 認識済み"
-          : "Yahoo 未設定（Open Food Facts のみ）";
-        state.proxyGuideMessage = `接続OK（${result.checkedUrl}）。${yahooNote}。宅内API URL を保存し、外部DB補助を ON にしました。`;
-        state.statusNote = "プロキシに接続できたよ";
+        state.proxyHealth = {
+          status: "ok",
+          checkedAt,
+          checkedUrl: result.checkedUrl,
+          yahoo: Boolean(result.yahoo),
+          error: null,
+        };
+        state.proxyGuideMessage =
+          "宅内API URL を保存し、外部DB補助を ON にしました。";
+        state.statusNote = "プロキシに接続しました";
         withSound(playSuccess);
       } else {
-        state.proxyGuideMessage = `接続できません（${result.checkedUrl}）: ${result.error ?? "不明"}。ターミナルで python3 -m local_proxy を起動してから再試行してください。`;
+        state.proxyHealth = {
+          status: "fail",
+          checkedAt,
+          checkedUrl: result.checkedUrl,
+          yahoo: null,
+          error: result.error ?? "接続できませんでした",
+        };
+        state.proxyGuideMessage =
+          "ターミナルで python3 -m local_proxy を起動してから再試行してください。";
         withSound(playError);
       }
       render();

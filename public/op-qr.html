@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ToyCashRegister 操作QR印刷</title>
+    <title>ToyCashRegister 操作コード印刷</title>
     <style>
       :root {
         color: #14352c;
@@ -14,7 +14,7 @@
       }
       body {
         margin: 0 auto;
-        max-width: 52rem;
+        max-width: 56rem;
         padding: 1.25rem 1rem 2.5rem;
         background: #f3f7f4;
       }
@@ -29,6 +29,10 @@
       h1 {
         margin: 0 0 0.35rem;
         font-size: 1.45rem;
+      }
+      h2 {
+        margin: 1.25rem 0 0.55rem;
+        font-size: 1.1rem;
       }
       .lead {
         margin: 0;
@@ -69,47 +73,78 @@
       }
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
         gap: 0.9rem;
+      }
+      .grid.digits {
+        grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
       }
       .card {
         border: 2px solid #14352c;
         border-radius: 0.85rem;
-        padding: 0.8rem 0.7rem 0.75rem;
+        padding: 0.75rem 0.65rem 0.7rem;
         text-align: center;
         background: #fff;
         break-inside: avoid;
         page-break-inside: avoid;
         position: relative;
+        display: grid;
+        gap: 0.35rem;
+        justify-items: center;
       }
       .card::after {
         content: "";
         position: absolute;
-        inset: 0.35rem;
+        inset: 0.3rem;
         border: 1px dashed rgba(20, 53, 44, 0.25);
         border-radius: 0.55rem;
         pointer-events: none;
       }
       .card strong {
         display: block;
-        margin-bottom: 0.4rem;
-        font-size: 1.15rem;
+        font-size: 1.1rem;
+        z-index: 1;
       }
-      .card img {
-        width: min(100%, 9.5rem);
+      .card img.qr {
+        width: min(100%, 7.5rem);
         height: auto;
         display: block;
-        margin: 0 auto 0.4rem;
+        z-index: 1;
+      }
+      .card svg.barcode,
+      .card canvas.barcode {
+        width: min(100%, 11rem);
+        height: auto;
+        max-height: 3.2rem;
+        z-index: 1;
       }
       .card .key {
         font-weight: 700;
-        margin-bottom: 0.25rem;
+        font-size: 0.9rem;
+        z-index: 1;
+      }
+      .card .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        justify-content: center;
+        z-index: 1;
+      }
+      .card .tag {
+        font-size: 0.65rem;
+        font-weight: 700;
+        border: 1px solid rgba(20, 53, 44, 0.25);
+        border-radius: 999px;
+        padding: 0.1rem 0.4rem;
+        color: #3d5f54;
       }
       code {
         display: block;
-        font-size: 0.68rem;
+        font-size: 0.62rem;
         word-break: break-all;
         color: #3d5f54;
+        z-index: 1;
+        max-width: 100%;
       }
       .footer-note {
         margin-top: 1.25rem;
@@ -120,7 +155,7 @@
         body {
           margin: 0;
           max-width: none;
-          padding: 0.4cm;
+          padding: 0.35cm;
           background: #fff;
         }
         .no-print {
@@ -128,7 +163,10 @@
         }
         .grid {
           grid-template-columns: repeat(3, 1fr);
-          gap: 0.55cm;
+          gap: 0.45cm;
+        }
+        .grid.digits {
+          grid-template-columns: repeat(4, 1fr);
         }
         .card {
           border-width: 1.5pt;
@@ -137,9 +175,12 @@
           color: inherit;
           text-decoration: none;
         }
+        h2 {
+          break-after: avoid;
+        }
       }
       @page {
-        margin: 1cm;
+        margin: 0.8cm;
         size: A4;
       }
     </style>
@@ -147,14 +188,16 @@
   <body>
     <header>
       <div>
-        <h1>ToyCashRegister 操作QRカード</h1>
+        <h1>ToyCashRegister 操作コード印刷</h1>
         <p class="lead">
-          印刷して切り取り、スキャナで読んでください。ペイロードは
-          <code>TCR:CMD:…</code> 形式です（商品 JAN と区別します）。
+          印刷して切り取り、バーコードスキャナ（HID）で読んでください。ペイロードは
+          <code style="display:inline">TCR:CMD:…</code>
+          形式です（商品 JAN と区別します）。QR 非対応機種向けに Code128
+          バーコードも併記しています。
         </p>
       </div>
       <div class="toolbar no-print">
-        <button type="button" id="btn-print">印刷する</button>
+        <button type="button" id="btn-print">印刷する（PDF保存可）</button>
         <button type="button" class="secondary" id="btn-back">レジへ戻る</button>
       </div>
     </header>
@@ -162,50 +205,109 @@
     <section class="howto no-print">
       <strong>印刷のコツ</strong>
       <ol>
-        <li>「印刷する」→ 用紙は A4、余白は標準〜狭めでOK</li>
+        <li>「印刷する」→ 用紙は A4、余白は標準〜狭め。PDF 保存も可</li>
         <li>背景グラフィックはオフで十分（枠線は残ります）</li>
-        <li>点線の内側で切り取り、ラミネートやカードケースに入れると便利</li>
+        <li>点線の内側で切り取り。スキャナが QR 非対応なら下のバーコードを使う</li>
       </ol>
     </section>
 
-    <div class="grid" id="grid" aria-live="polite">読み込み中…</div>
+    <h2>会計の開始・会員確認</h2>
+    <div class="grid" id="grid-flow" aria-live="polite">読み込み中…</div>
+
+    <h2>基本操作（キー操作と同等）</h2>
+    <div class="grid" id="grid-actions" aria-live="polite"></div>
+
+    <h2>数字・訂正（現金のお預かり用）</h2>
+    <p class="lead" style="margin-bottom: 0.55rem">
+      現金画面でお預かり金額を入力するカードです。
+    </p>
+    <div class="grid digits" id="grid-digits" aria-live="polite"></div>
+
     <p class="footer-note">
-      PDF 専用生成はせず、この HTML をブラウザ印刷（PDF 保存可）で使います。スキャナが QR
-      非対応でもキーボード操作だけで遊べます。
+      会員カード本体は固定ペイロードではなく、会員スキャン画面で任意のバーコードを読み取ります（印刷シートの「会員カードあり」のあと）。
+    </p>
+    <p class="footer-note">
+      専用 PDF 生成はせず、この HTML をブラウザ印刷（PDF
+      保存可）で使います。キー操作だけでも遊べます。一覧はアプリの
+      <code style="display:inline">OPERATION_SHEET_LIST</code> と対応します。
     </p>
 
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
     <script type="module">
       import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
+      /** commands.ts の OPERATION_SHEET_LIST と同期すること */
       const items = [
-        ["会計", "TCR:CMD:CHECKOUT", "A"],
-        ["取消", "TCR:CMD:UNDO", "Esc"],
-        ["全クリア", "TCR:CMD:CLEAR", "C"],
-        ["現金", "TCR:CMD:PAY:CASH", "M"],
-        ["キャッシュレス", "TCR:CMD:PAY:QR", "Q"],
-        ["預かり確定", "TCR:CMD:CONFIRM", "Enter"],
+        ["開始する", "TCR:CMD:START", "Enter", "flow"],
+        ["会員カードあり", "TCR:CMD:MEMBER:YES", "Y", "flow"],
+        ["会員カードなし", "TCR:CMD:MEMBER:NO", "N", "flow"],
+        ["会計", "TCR:CMD:CHECKOUT", "A", "action"],
+        ["取消／戻る", "TCR:CMD:UNDO", "Esc", "action"],
+        ["全クリア", "TCR:CMD:CLEAR", "C", "action"],
+        ["現金", "TCR:CMD:PAY:CASH", "M", "action"],
+        ["キャッシュレス", "TCR:CMD:PAY:QR", "Q", "action"],
+        ["お預かり確定", "TCR:CMD:CONFIRM", "Enter", "action"],
+        ["効果音", "TCR:CMD:SOUND", "S", "action"],
+        ["保護者メニュー", "TCR:CMD:SETTINGS", ",", "action"],
+        ["0", "TCR:CMD:DIGIT:0", "0", "digit"],
+        ["1", "TCR:CMD:DIGIT:1", "1", "digit"],
+        ["2", "TCR:CMD:DIGIT:2", "2", "digit"],
+        ["3", "TCR:CMD:DIGIT:3", "3", "digit"],
+        ["4", "TCR:CMD:DIGIT:4", "4", "digit"],
+        ["5", "TCR:CMD:DIGIT:5", "5", "digit"],
+        ["6", "TCR:CMD:DIGIT:6", "6", "digit"],
+        ["7", "TCR:CMD:DIGIT:7", "7", "digit"],
+        ["8", "TCR:CMD:DIGIT:8", "8", "digit"],
+        ["9", "TCR:CMD:DIGIT:9", "9", "digit"],
+        ["1文字消す", "TCR:CMD:BACKSPACE", "Backspace", "digit"],
       ];
 
-      const grid = document.getElementById("grid");
-      grid.textContent = "";
-
-      for (const [label, payload, key] of items) {
-        const url = await QRCode.toDataURL(payload, {
-          margin: 1,
-          width: 320,
-          errorCorrectionLevel: "M",
-          color: { dark: "#0f4435", light: "#ffffff" },
-        });
-        const el = document.createElement("article");
-        el.className = "card";
-        el.innerHTML = `
-          <strong>${label}</strong>
-          <img alt="${label} の操作QR" src="${url}" width="320" height="320" />
-          <div class="key">キー: ${key}</div>
-          <code>${payload}</code>
-        `;
-        grid.appendChild(el);
+      async function fillGrid(id, group) {
+        const grid = document.getElementById(id);
+        grid.textContent = "";
+        for (const [label, payload, key, g] of items) {
+          if (g !== group) continue;
+          const url = await QRCode.toDataURL(payload, {
+            margin: 1,
+            width: 280,
+            errorCorrectionLevel: "M",
+            color: { dark: "#0f4435", light: "#ffffff" },
+          });
+          const el = document.createElement("article");
+          el.className = "card";
+          const svgId = `bc-${payload.replace(/[^A-Z0-9]/gi, "-")}`;
+          el.innerHTML = `
+            <strong>${label}</strong>
+            <div class="tags"><span class="tag">QR</span><span class="tag">Code128</span></div>
+            <img class="qr" alt="${label} の操作QR" src="${url}" width="280" height="280" />
+            <svg class="barcode" id="${svgId}"></svg>
+            <div class="key">キー: ${key}</div>
+            <code>${payload}</code>
+          `;
+          grid.appendChild(el);
+          try {
+            window.JsBarcode(`#${svgId}`, payload, {
+              format: "CODE128",
+              displayValue: false,
+              margin: 0,
+              height: 48,
+              width: 1.2,
+              background: "#ffffff",
+              lineColor: "#0f4435",
+            });
+          } catch (err) {
+            const node = el.querySelector(`#${svgId}`);
+            if (node) node.replaceWith(Object.assign(document.createElement("div"), {
+              className: "key",
+              textContent: "（バーコード生成失敗）",
+            }));
+          }
+        }
       }
+
+      await fillGrid("grid-flow", "flow");
+      await fillGrid("grid-actions", "action");
+      await fillGrid("grid-digits", "digit");
 
       document.getElementById("btn-print")?.addEventListener("click", () => {
         window.print();
