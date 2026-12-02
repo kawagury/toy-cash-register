@@ -605,6 +605,7 @@ function render(): void {
         <span><kbd>S</kbd> 音</span>
         <span><kbd>,</kbd> 設定</span>
       </div>
+      <footer class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</footer>
       <input class="scan-input" id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" />
       ${renderOverlay()}
     </div>
