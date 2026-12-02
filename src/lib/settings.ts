@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   speechEnabled: false, // 仕様: 読み上げ初期 OFF
   enrichmentEnabled: true,
-  apiBaseUrl: "", // 空 = Pages のみ（外部 lookup は CORS 可能な OFF のみ）
+  apiBaseUrl: "", // 空 = Yahoo なし（キー不要の Open Food Facts のみ）
 };
 
 export function loadSettings(): AppSettings {

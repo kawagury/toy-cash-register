@@ -8,9 +8,10 @@ export interface EnrichResult {
 }
 
 /**
- * 外部商品補助。
- * - apiBaseUrl があれば宅内プロキシ（Yahoo + OFF）を優先
- * - なければ Open Food Facts をブラウザから直接（CORS 可・キー不要）
+ * 外部商品補助（無料範囲）。
+ * - apiBaseUrl あり: 宅内プロキシ（Yahoo 第一・名前＋価格 → OFF 補助）
+ * - apiBaseUrl 空: Open Food Facts をブラウザから直接（キー不要・主に食品名）
+ * - Amazon / バーコードどころ / モノサーチ自動取得は使わない
  */
 export async function enrichProduct(
   jan: string,
