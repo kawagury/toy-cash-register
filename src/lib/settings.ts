@@ -24,19 +24,21 @@ export function idleGuideText(settings: AppSettings): {
 } {
   if (settings.selfCheckoutMode) {
     return {
-      statusNote: "袋を台にセットして、開始ボタンを押してください",
+      statusNote: "袋またはマイバッグを台にセットして、下のボタンを選んでください",
       panelHtml:
-        `<ruby>袋<rp>（</rp><rt>ふくろ</rt><rp>）</rp></ruby>を` +
-        `<ruby>台<rp>（</rp><rt>だい</rt><rp>）</rp></ruby>にセットして、<br />` +
-        `<ruby>開始<rp>（</rp><rt>かいし</rt><rp>）</rp></ruby>ボタンを` +
-        `<ruby>押<rp>（</rp><rt>お</rt><rp>）</rp></ruby>してください`,
+        `<ruby>袋<rp>（</rp><rt>ふくろ</rt><rp>）</rp></ruby>またはマイバッグを` +
+        `<ruby>台<rp>（</rp><rt>だい</rt><rp>）</rp></ruby>にセットして、` +
+        `下のボタンを` +
+        `<ruby>選<rp>（</rp><rt>えら</rt><rp>）</rp></ruby>んでください`,
     };
   }
   return {
-    statusNote: "開始ボタンを押してください",
+    statusNote: "下のボタンを選んで会計を始めてください",
     panelHtml:
-      `<ruby>開始<rp>（</rp><rt>かいし</rt><rp>）</rp></ruby>ボタンを` +
-      `<ruby>押<rp>（</rp><rt>お</rt><rp>）</rp></ruby>してください`,
+      `下のボタンを` +
+      `<ruby>選<rp>（</rp><rt>えら</rt><rp>）</rp></ruby>んで` +
+      `<ruby>会計<rp>（</rp><rt>かいけい</rt><rp>）</rp></ruby>を` +
+      `<ruby>始<rp>（</rp><rt>はじ</rt><rp>）</rp></ruby>めてください`,
   };
 }
 
