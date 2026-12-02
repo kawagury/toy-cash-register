@@ -3,64 +3,180 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ToyCashRegister 操作QR</title>
+    <title>ToyCashRegister 操作QR印刷</title>
     <style>
       :root {
-        font-family: "IBM Plex Sans JP", "Hiragino Sans", sans-serif;
         color: #14352c;
+        font-family: "IBM Plex Sans JP", "Hiragino Sans", "Noto Sans JP", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
       }
       body {
-        margin: 1.5rem auto;
-        max-width: 48rem;
-        padding: 0 1rem 2rem;
+        margin: 0 auto;
+        max-width: 52rem;
+        padding: 1.25rem 1rem 2.5rem;
+        background: #f3f7f4;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1rem;
+        align-items: flex-start;
+        justify-content: space-between;
+        margin-bottom: 1rem;
       }
       h1 {
-        font-size: 1.4rem;
+        margin: 0 0 0.35rem;
+        font-size: 1.45rem;
       }
-      p {
+      .lead {
+        margin: 0;
         color: #3d5f54;
+        line-height: 1.5;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      button {
+        font: inherit;
+        font-weight: 700;
+        border: 1px solid #14352c;
+        background: #1a6b52;
+        color: #fff;
+        border-radius: 0.55rem;
+        padding: 0.55rem 0.95rem;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #fff;
+        color: #14352c;
+      }
+      .howto {
+        background: #fff;
+        border: 1px solid rgba(20, 53, 44, 0.14);
+        border-radius: 0.75rem;
+        padding: 0.85rem 1rem;
+        margin-bottom: 1rem;
+        color: #3d5f54;
+        font-size: 0.95rem;
+      }
+      .howto ol {
+        margin: 0.4rem 0 0;
+        padding-left: 1.2rem;
       }
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-        gap: 1rem;
+        grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+        gap: 0.9rem;
       }
       .card {
         border: 2px solid #14352c;
-        border-radius: 0.75rem;
-        padding: 0.75rem;
+        border-radius: 0.85rem;
+        padding: 0.8rem 0.7rem 0.75rem;
         text-align: center;
+        background: #fff;
         break-inside: avoid;
+        page-break-inside: avoid;
+        position: relative;
+      }
+      .card::after {
+        content: "";
+        position: absolute;
+        inset: 0.35rem;
+        border: 1px dashed rgba(20, 53, 44, 0.25);
+        border-radius: 0.55rem;
+        pointer-events: none;
       }
       .card strong {
         display: block;
-        margin-bottom: 0.35rem;
-        font-size: 1.1rem;
+        margin-bottom: 0.4rem;
+        font-size: 1.15rem;
       }
       .card img {
-        width: 100%;
+        width: min(100%, 9.5rem);
         height: auto;
+        display: block;
+        margin: 0 auto 0.4rem;
+      }
+      .card .key {
+        font-weight: 700;
+        margin-bottom: 0.25rem;
       }
       code {
-        font-size: 0.7rem;
+        display: block;
+        font-size: 0.68rem;
         word-break: break-all;
+        color: #3d5f54;
+      }
+      .footer-note {
+        margin-top: 1.25rem;
+        color: #3d5f54;
+        font-size: 0.85rem;
       }
       @media print {
         body {
           margin: 0;
+          max-width: none;
+          padding: 0.4cm;
+          background: #fff;
         }
+        .no-print {
+          display: none !important;
+        }
+        .grid {
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0.55cm;
+        }
+        .card {
+          border-width: 1.5pt;
+        }
+        a {
+          color: inherit;
+          text-decoration: none;
+        }
+      }
+      @page {
+        margin: 1cm;
+        size: A4;
       }
     </style>
   </head>
   <body>
-    <h1>ToyCashRegister 操作QRカード</h1>
-    <p>
-      印刷してスキャナで読んでください。ペイロードは
-      <code>TCR:CMD:…</code> 形式です（商品 JAN と区別します）。
+    <header>
+      <div>
+        <h1>ToyCashRegister 操作QRカード</h1>
+        <p class="lead">
+          印刷して切り取り、スキャナで読んでください。ペイロードは
+          <code>TCR:CMD:…</code> 形式です（商品 JAN と区別します）。
+        </p>
+      </div>
+      <div class="toolbar no-print">
+        <button type="button" id="btn-print">印刷する</button>
+        <button type="button" class="secondary" id="btn-back">レジへ戻る</button>
+      </div>
+    </header>
+
+    <section class="howto no-print">
+      <strong>印刷のコツ</strong>
+      <ol>
+        <li>「印刷する」→ 用紙は A4、余白は標準〜狭めでOK</li>
+        <li>背景グラフィックはオフで十分（枠線は残ります）</li>
+        <li>点線の内側で切り取り、ラミネートやカードケースに入れると便利</li>
+      </ol>
+    </section>
+
+    <div class="grid" id="grid" aria-live="polite">読み込み中…</div>
+    <p class="footer-note">
+      PDF 専用生成はせず、この HTML をブラウザ印刷（PDF 保存可）で使います。スキャナが QR
+      非対応でもキーボード操作だけで遊べます。
     </p>
-    <div class="grid" id="grid"></div>
+
     <script type="module">
       import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
+
       const items = [
         ["会計", "TCR:CMD:CHECKOUT", "A"],
         ["取消", "TCR:CMD:UNDO", "Esc"],
@@ -69,18 +185,36 @@
         ["キャッシュレス", "TCR:CMD:PAY:QR", "Q"],
         ["預かり確定", "TCR:CMD:CONFIRM", "Enter"],
       ];
+
       const grid = document.getElementById("grid");
+      grid.textContent = "";
+
       for (const [label, payload, key] of items) {
         const url = await QRCode.toDataURL(payload, {
           margin: 1,
-          width: 256,
+          width: 320,
           errorCorrectionLevel: "M",
+          color: { dark: "#0f4435", light: "#ffffff" },
         });
-        const el = document.createElement("div");
+        const el = document.createElement("article");
         el.className = "card";
-        el.innerHTML = `<strong>${label}</strong><img alt="${label}" src="${url}" /><div>キー: ${key}</div><code>${payload}</code>`;
+        el.innerHTML = `
+          <strong>${label}</strong>
+          <img alt="${label} の操作QR" src="${url}" width="320" height="320" />
+          <div class="key">キー: ${key}</div>
+          <code>${payload}</code>
+        `;
         grid.appendChild(el);
       }
+
+      document.getElementById("btn-print")?.addEventListener("click", () => {
+        window.print();
+      });
+
+      document.getElementById("btn-back")?.addEventListener("click", () => {
+        const path = location.pathname.replace(/op-qr\.html$/, "");
+        location.href = path || "./";
+      });
     </script>
   </body>
 </html>
