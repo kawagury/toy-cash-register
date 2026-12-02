@@ -1602,7 +1602,7 @@ function renderWelcome(): void {
           <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
           <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
         </div>
-        <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code>（どちらも開始）</p>
+        <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · ${R.sousa()}コード <code>TCR:CMD:START</code>（どちらも${R.kaishi()}）</p>
       </div>`;
   } else if (s.id === "member-ask") {
     body = `<div class="welcome-panel">
@@ -1611,7 +1611,7 @@ function renderWelcome(): void {
           <button type="button" class="btn primary" id="btn-member-yes">はい</button>
           <button type="button" class="btn" id="btn-member-no">いいえ</button>
         </div>
-        <p class="lead muted">キー <kbd>Y</kbd> / <kbd>N</kbd> · 操作コード可</p>
+        <p class="lead muted">キー <kbd>Y</kbd> / <kbd>N</kbd> · ${R.sousa()}コード可</p>
       </div>`;
   } else if (s.id === "member-scan") {
     body = `<div class="welcome-panel">
@@ -1629,12 +1629,12 @@ function renderWelcome(): void {
         </div>
         <div class="thanks-seal" aria-hidden="true"></div>
         <h1 class="thanks-title">${R.arigatou()}</h1>
-        <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも進みます</p>
+        <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも${R.susumu()}</p>
         <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>
       </div>`;
   } else if (s.id === "staff-call") {
     body = `<div class="welcome-panel staff-call-panel">
-        <p class="brand-mark">${R.tenin()}${R.yobidashi()}中</p>
+        <p class="brand-mark">${R.tenin()}${R.yobidashi()}${R.chu()}</p>
         <p class="staff-call-pulse" aria-hidden="true"></p>
         <h1>${R.tenin()}を${R.yobidashi()}しています</h1>
         <p class="lead">${R.sukoshi()}${R.matsu()}ください。${R.tenin()}が${R.kaijoSuru()}。</p>
@@ -1642,7 +1642,7 @@ function renderWelcome(): void {
           <button type="button" class="btn primary" id="btn-staff-ack">${R.kaijoShiteModoru()}</button>
           <button type="button" class="btn" id="btn-staff-idle">${R.machiuke()}へ</button>
         </div>
-        <p class="lead muted">管理キー <kbd>,</kbd> · 操作コード <code>TCR:CMD:STAFF:ACK</code>（${R.kaijo()}後に${R.torikeshi()}・クリア可）</p>
+        <p class="lead muted">${R.kanri()}キー <kbd>,</kbd> · ${R.sousa()}コード <code>TCR:CMD:STAFF:ACK</code>（${R.kaijo()}${R.ato()}に${R.torikeshi()}・クリア${R.ka()}）</p>
       </div>`;
   }
 
@@ -1709,14 +1709,14 @@ function renderOverlay(): string {
       <div class="choices">
         <button type="button" class="choice choice-btn" id="btn-pay-cash">
           <strong>${R.genkin()}</strong>
-          <span>キー <kbd>M</kbd> · 操作QR</span>
+          <span>キー <kbd>M</kbd> · ${R.sousa()}QR</span>
         </button>
         <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-qr">
           <strong>キャッシュレス</strong>
-          <span>キー <kbd>Q</kbd> · 操作QR</span>
+          <span>キー <kbd>Q</kbd> · ${R.sousa()}QR</span>
         </button>
       </div>
-      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで選択）</p>
+      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで${R.sentaku()}）</p>
     </div></div>`;
   }
 
@@ -1734,11 +1734,11 @@ function renderOverlay(): string {
         </button>
         <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-mpm">
           <strong>${R.cameraYomitori()}</strong>
-          <span>${R.gamen()}にコードを${R.hyoji()}→お客のカメラで${R.yomitori()}る</span>
+          <span>${R.gamen()}にコードを${R.hyoji()}→お${R.kyaku()}のカメラで${R.yomitori()}る</span>
           <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
         </button>
       </div>
-      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで選択）</p>
+      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで${R.sentaku()}）</p>
     </div></div>`;
   }
 
@@ -1756,7 +1756,7 @@ function renderOverlay(): string {
         }
       </div>
       <div class="tender-display">${escapeHtml(s.tender || "0")}</div>
-      <p class="lead">数字キーで${R.azukari()}金額 → Enter で${R.kakutei()}</p>
+      <p class="lead">${R.suuji()}キーで${R.azukari()}金額 → Enter で${R.kakutei()}</p>
     </div></div>`;
   }
 
@@ -1768,7 +1768,7 @@ function renderOverlay(): string {
           <h2>${R.sumahoGamenYomitori()}</h2>
           <p class="lead">${R.kyaku()}のスマホ${R.gamen()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
           <p class="big muted">${R.scanMachi()}</p>
-          <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
+          <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
           <p class="lead">Esc で${R.modoru()}</p>
         </div></div>`;
       }
@@ -1780,7 +1780,7 @@ function renderOverlay(): string {
         <h2>${R.sumahoGamenYomitori()}</h2>
         <div class="qr-caption">${phaseLabel}</div>
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
-        <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
+        <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
       </div></div>`;
     }
     // UI: カメラで読み取り（画面コードを客が読む / 旧 MPM）
@@ -1806,7 +1806,7 @@ function renderOverlay(): string {
                <p class="lead muted">Enter / <code>TCR:CMD:CONFIRM</code></p>`
             : ""
         }
-        <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
+        <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
       </div>
     </div></div>`;
   }
@@ -1814,14 +1814,14 @@ function renderOverlay(): string {
   if (s.id === "confirm-clear") {
     return `<div class="overlay"><div class="panel">
       <h2>カートをクリアしますか？</h2>
-      <p class="lead">もう${rb("一度", "いちど")} <kbd>C</kbd> または Enter / 操作QRでクリア。Esc でキャンセル。</p>
+      <p class="lead">もう${R.ichido()} <kbd>C</kbd> または Enter / ${R.sousa()}QRでクリア。Esc でキャンセル。</p>
     </div></div>`;
   }
 
   if (s.id === "confirm-abort") {
     return `<div class="overlay"><div class="panel">
       <h2>${R.kaikei()}を${R.chudan()}しますか？</h2>
-      <p class="lead">カートの${R.naiyou()}は${R.kieru()}。Enter / <kbd>X</kbd> / 操作コードで${R.machiuke()}へ。Esc でキャンセル。</p>
+      <p class="lead">カートの${R.naiyou()}は${R.kieru()}。Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.machiuke()}へ。Esc でキャンセル。</p>
       <div class="welcome-actions">
         <button type="button" class="btn danger" id="btn-abort-confirm">${R.chudan()}する</button>
         <button type="button" class="btn" id="btn-abort-cancel">キャンセル</button>
@@ -1889,7 +1889,7 @@ function render(): void {
                 <span>JAN ${escapeHtml(product.jan)}</span>
                 ${product.provisional ? `<span class="badge">${R.kariShouhin()}</span>` : ""}
               </div>`
-            : `<div class="product-meta"><span>バーコードスキャナまたはキーボードで入力</span></div>`
+            : `<div class="product-meta"><span>バーコードスキャナまたはキーボードで${R.nyuuryoku()}</span></div>`
         }
         ${
           state.memberId
@@ -1904,8 +1904,8 @@ function render(): void {
           ${cartEditHints}
           <span><kbd>X</kbd> ${R.chudan()}</span>
           ${staffHint}
-          <span><kbd>S</kbd> 音</span>
-          <span><kbd>,</kbd> 設定</span>
+          <span><kbd>S</kbd> ${R.oto()}</span>
+          <span><kbd>,</kbd> ${R.settei()}</span>
         </div>
         <footer class="app-footer">
           ${renderAttribution()}
