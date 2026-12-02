@@ -36,6 +36,7 @@ import {
   type PaymentRecord,
 } from "./lib/history";
 import {
+  idleGuideText,
   loadSettings,
   saveSettings,
   type AppSettings,
@@ -119,7 +120,7 @@ const state: AppState = {
   flash: null,
   screen: { id: "idle" },
   settings: loadSettings(),
-  statusNote: "開始するを押してください",
+  statusNote: idleGuideText(loadSettings()).statusNote,
   memberId: null,
   masterEditJan: null,
   masterMessage: "",
@@ -297,7 +298,7 @@ function goIdle(): void {
   state.masterEditJan = null;
   state.masterMessage = "";
   state.flash = null;
-  state.statusNote = "開始するを押してください";
+  state.statusNote = idleGuideText(state.settings).statusNote;
   state.screen = { id: "idle" };
   render();
   focusScan();
@@ -960,12 +961,14 @@ function renderSettingsTab(): string {
     <form class="settings-form" id="settings-form">
       <label class="check"><input type="checkbox" name="sound" ${st.soundEnabled ? "checked" : ""}/> 効果音</label>
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
+      <label class="check"><input type="checkbox" name="selfcheckout" ${st.selfCheckoutMode ? "checked" : ""}/> セルフレジモード</label>
+      <p class="lead muted settings-hint">ON: 待受で「袋を台にセットして…」案内。OFF: 通常レジ（短い「開始ボタンを押してください」）。開始ボタンはどちらも大きめ。</p>
       <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
-      <label>宅内APIのURL（Yahooプロキシ。空ならOFFのみ・キー不要）
+      <label>宅内APIのURL（Yahooプロキシ。空ならキー不要の ISBN／OFF）
         <input type="url" name="api" id="settings-api-url" placeholder="${escapeAttr(DEFAULT_LOCAL_PROXY_URL)}" value="${escapeAttr(st.apiBaseUrl)}" />
       </label>
     </form>
-    <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一／だめなら Open Food Facts。URL空 → Open Food Facts のみ（キー不要・主に食品名）。Client ID はアプリに入れず宅内プロキシの環境変数へ。</p>
+    <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一 → ISBN は Open Library／Google Books → 非ISBN は Open Food Facts。URL空 → Client ID 不要で ISBN／OFF。Client ID はアプリに入れず宅内プロキシへ。</p>
 
     <section class="proxy-guide" aria-labelledby="proxy-guide-title">
       <h3 id="proxy-guide-title">ローカルプロキシ</h3>
@@ -991,7 +994,7 @@ function renderSettingsTab(): string {
         <button type="button" class="btn" id="btn-copy-start" data-copy-start>起動コマンドをコピー</button>
       </div>
 
-      <p class="lead muted">Client ID の入れ方: <code>export YAHOO_CLIENT_ID=…</code>（Win: <code>set</code> / PowerShell <code>$env:</code>）、または example をコピーした <code>config.local.json</code>。空のまま起動すると Open Food Facts のみ。</p>
+      <p class="lead muted">Client ID の入れ方: <code>export YAHOO_CLIENT_ID=…</code>（Win: <code>set</code> / PowerShell <code>$env:</code>）、または example をコピーした <code>config.local.json</code>。空のまま起動しても ISBN（Open Library／Google Books）と Open Food Facts は応答します（Client ID 不要）。</p>
 
       <div class="proxy-health">
         <p class="lead muted">確認先（空なら既定）: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
@@ -1012,7 +1015,7 @@ function renderSettingsTab(): string {
   `;
 }
 
-/** Yahoo / OFF 利用時の規定クレジット（改変しない） */
+/** Yahoo / OFF / 書籍 API 利用時の規定クレジット（改変しない） */
 function renderAttribution(): string {
   if (!state.settings.enrichmentEnabled) return "";
   const hasProxy = Boolean(state.settings.apiBaseUrl.trim());
@@ -1024,7 +1027,9 @@ function renderAttribution(): string {
     );
   }
   parts.push(
-    `<a class="attr-link muted" href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>` +
+    `<a class="attr-link muted" href="https://openlibrary.org/" target="_blank" rel="noopener noreferrer">Open Library</a>` +
+      ` · <a class="attr-link muted" href="https://developers.google.com/books" target="_blank" rel="noopener noreferrer">Google Books</a>` +
+      ` · <a class="attr-link muted" href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>` +
       ` <span class="muted">(ODbL)</span>`,
   );
   return `<p class="api-attribution" aria-label="外部データクレジット">${parts.join(" · ")}</p>`;
@@ -1129,9 +1134,15 @@ function renderWelcome(): void {
   const s = state.screen;
   let body = "";
   if (s.id === "idle") {
-    body = `<div class="welcome-panel">
+    const guide = idleGuideText(state.settings);
+    const guideBlock = guide.panelHtml
+      ? `<p class="idle-guide">${guide.panelHtml}</p>`
+      : "";
+    body = `<div class="welcome-panel idle-panel">
         <p class="brand-mark">ToyCashRegister</p>
-        <button type="button" class="btn primary start-btn" id="btn-start">開始する</button>
+        ${guideBlock}
+        <button type="button" class="btn primary start-btn" id="btn-start">開始</button>
+        <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code></p>
       </div>`;
   } else if (s.id === "member-ask") {
     body = `<div class="welcome-panel">
@@ -1378,6 +1389,7 @@ function wireAdminUi(): void {
       state.settings = {
         soundEnabled: fd.get("sound") === "on",
         speechEnabled: fd.get("speech") === "on",
+        selfCheckoutMode: fd.get("selfcheckout") === "on",
         enrichmentEnabled: fd.get("enrich") === "on",
         apiBaseUrl: String(fd.get("api") ?? "").trim(),
       };
