@@ -5,13 +5,13 @@
 - **対象**: 幼児〜小学校低学年のおままごと（実店舗の会計・決済ではありません）
 - **表示**: 縦置きモニタ前提（WIDE XGA〜FHD portrait）。タッチなし
 - **入力**: スキャナ（HID）／キーボード／操作 QR
-- **公開**: GitHub Pages 静的 UI 優先。Yahoo Client ID が要る enrichment は宅内 Docker プロキシ
+- **公開**: GitHub Pages 静的 UI 優先。Yahoo Client ID が要る enrichment は **ローカル Python プロキシ** または宅内 Docker プロキシ
 - **永続化**: サーバー DB なし。商品・会計履歴・設定はブラウザ **LocalStorage**
 - **Pi 専用パッケージ**: **保留**（Web／Pages 中心）
 
 ## バージョン
 
-現行: **0.3.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.4.0**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -27,7 +27,7 @@
 | 操作 QR 印刷 | `/op-qr.html` をブラウザ印刷（PDF 保存可） |
 | 効果音 | Web Audio 合成（ライセンス安全）。読み上げは初期 OFF |
 | オフライン | 登録／仮登録済みはネットなしで動作 |
-| 外部 enrichment | **Yahoo 第一**（宅内プロキシ）／**Open Food Facts 補助**（キー不要） |
+| 外部 enrichment | **Yahoo 第一**（ローカル／宅内プロキシ）／**Open Food Facts 補助**（キー不要） |
 
 ## LocalStorage
 
@@ -114,10 +114,19 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 
 | 優先 | ソース | キー | 得られるもの | 備考 |
 | --- | --- | --- | --- | --- |
-| 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（宅内のみ） | 名前＋価格 | Public リポジトリ／Pages に Client ID を書かない |
+| 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（プロキシ側のみ） | 名前＋価格 | Public リポジトリ／Pages に Client ID を書かない |
 | 補助 | Open Food Facts | **不要** | 主に食品名 | Pages から直接可。価格は原則なし |
 | 非採用 | Amazon Creators API | — | — | 趣味用途の常時 lookup に不向き |
 | 非採用 | バーコードどころ／モノサーチ自動取得 | — | — | 生成専用／公式 API なし |
+
+プロキシの置き方:
+
+| 方式 | 向いている場合 |
+| --- | --- |
+| **ローカル Python プロキシ**（推奨・常駐サーバー不要） | 遊ぶときだけ起動したい。Docker／Portainer を置きたくない |
+| **宅内 Docker + Portainer** | 宅内に常時動かしたい。複数端末から同じプロキシを共有したい |
+
+どちらも API は同じです（`GET /health` / `GET /api/lookup?jan=…`）。
 
 ### Open Food Facts だけ使う（キーなし・すぐ試せる）
 
@@ -129,7 +138,7 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 
 ### Yahoo を有効にする（名前＋価格・推奨）
 
-Client ID は **絶対にコミットしない**（`.env` / Portainer の環境変数のみ）。
+Client ID は **絶対にコミットしない**（環境変数／`config.local.json`／Portainer のみ）。
 
 #### 1. YJDN で Client ID を取る
 
@@ -148,7 +157,39 @@ export YAHOO_CLIENT_ID=ここにClientID（リポジトリには書かない）
 
 または `docker/.env`（gitignore 済み想定）に `YAHOO_CLIENT_ID=...` を置く。
 
-#### 3. 宅内 Docker／Portainer でプロキシを起動
+#### 3a. ローカル Python プロキシ（ダウンロード実行・推奨）
+
+必要: **Python 3.10+**（追加パッケージ不要・標準ライブラリのみ）。Windows / macOS / Linux（Raspberry Pi 含む）。
+
+```bash
+# 推奨: 環境変数で Client ID を渡す
+export YAHOO_CLIENT_ID=あなたのClientID
+# Windows (cmd): set YAHOO_CLIENT_ID=あなたのClientID
+# Windows (PowerShell): $env:YAHOO_CLIENT_ID="あなたのClientID"
+python -m local_proxy
+```
+
+設定ファイルでも可（gitignore 済み・コミットしない）:
+
+```bash
+cp local_proxy/config.local.example.json local_proxy/config.local.json
+# yahoo_client_id を編集してから:
+python -m local_proxy
+```
+
+起動時に対話で Client ID を聞かれます（空 Enter で Yahoo スキップ＝OFF のみ）。
+
+既定の待受: **`http://127.0.0.1:8787/`**
+
+別端末のレジから使う場合:
+
+```bash
+python -m local_proxy --host 0.0.0.0 --port 8787
+```
+
+詳細は [`local_proxy/README.md`](local_proxy/README.md)。
+
+#### 3b. 宅内 Docker／Portainer でプロキシを起動
 
 CLI 例:
 
@@ -174,7 +215,9 @@ API:
 
 1. レジ画面で `,` → 設定
 2. **外部DB補助** を ON
-3. **宅内APIのURL** に例: `http://192.168.1.10:8787/` を入れる（末尾 `/` ありでもなしでも可）
+3. **宅内APIのURL** にプロキシ URL を入れる  
+   - 同じマシン: `http://127.0.0.1:8787/`  
+   - 別マシン／Pi → プロキシ: `http://192.168.1.10:8787/`（例。末尾 `/` ありでもなしでも可）
 4. 保存して未登録 JAN をスキャン → 裏で名前／価格が更新される
 
 Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在の注意）。届かない場合は Pi などプレイ端末から宅内 URL で静的配信する運用も可。
@@ -185,6 +228,8 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 - Open Food Facts を使うとき: 画面下部に出典（ODbL）の短い表記
 - クレジット画像／文言の改変はしないでください  
   参考: [Yahoo! JAPAN Webサービス クレジット表示](https://developer.yahoo.co.jp/attribution/)
+
+**秘密情報**: `YAHOO_CLIENT_ID` や `local_proxy/config.local.json` はリポジトリにコミットしないでください。
 
 ## デモ用 JAN
 
@@ -199,7 +244,7 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 ## バージョン更新手順
 
 アプリの semver はルートの `package.json` の `version` です。  
-ビルド時に画面フッターへ `v0.3.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
+ビルド時に画面フッターへ `v0.4.0` のように埋め込まれます（dev／静的ビルドとも同じ）。
 
 1. `package.json` の `"version"` を上げる。セマンティックバージョニングに従う
 2. 必要なら `npm install` で `package-lock.json` の `version` も揃える
@@ -212,7 +257,8 @@ Pages のオリジンから宅内 IP へ届くこと（同一 LAN・HTTP 混在�
 ```
 src/           静的フロント（Vite + TypeScript）
 public/        操作QR印刷ページなど
-docker/        宅内 lookup プロキシ（任意・Yahoo Client ID 秘匿）
+local_proxy/   ローカル Python lookup プロキシ（任意・常駐サーバー不要）
+docker/        宅内 Docker lookup プロキシ（任意・Portainer 想定）
 .github/       Pages デプロイ / CI
 ```
 

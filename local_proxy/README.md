@@ -1,0 +1,58 @@
+# ローカルプロキシエージェント
+
+宅内に Docker / Portainer を常駐させず、**プレイ端末（または保護者 PC）でダウンロード実行**する薄い Python プロキシです。  
+`docker/proxy` と **同じ HTTP API** なので、レジ設定の「宅内APIのURL」はそのまま使えます。
+
+依存は **Python 3.10+ の標準ライブラリのみ**（追加 `pip install` 不要）。Windows / macOS / Linux（Raspberry Pi 含む）対応。
+
+## 起動
+
+リポジトリを clone／展開したうえで、**リポジトリルート**から:
+
+```bash
+# Client ID を環境変数で渡す（推奨・対話なし）
+export YAHOO_CLIENT_ID=あなたのClientID   # Windows: set YAHOO_CLIENT_ID=...
+python -m local_proxy
+```
+
+または設定ファイル:
+
+```bash
+cp local_proxy/config.local.example.json local_proxy/config.local.json
+# config.local.json の yahoo_client_id を編集（このファイルは gitignore）
+python -m local_proxy
+```
+
+または起動時に対話入力（空 Enter で Yahoo スキップ＝Open Food Facts のみ）:
+
+```bash
+python -m local_proxy
+```
+
+既定の待受: `http://127.0.0.1:8787/`
+
+オプション:
+
+```bash
+python -m local_proxy --host 0.0.0.0 --port 8787
+python -m local_proxy --config /path/to/config.local.json --no-prompt
+```
+
+## レジ側の設定
+
+1. 保護者メニュー（`,`）を開く  
+2. **外部DB補助** を ON  
+3. **宅内APIのURL** にプロキシの URL を入れる  
+   - 同じマシンのブラウザ: `http://127.0.0.1:8787/`  
+   - 別端末（例: Pi キオスク → 保護者 PC のプロキシ）: `http://<PCのLAN IP>:8787/`（その場合は `--host 0.0.0.0`）
+
+## API（docker プロキシ互換）
+
+- `GET /health` → `{"ok":true,"yahoo":true|false}`
+- `GET /api/lookup?jan=4901234567894` → `{"name":"...","price":123,"source":"yahoo"}` など
+
+## 秘密情報
+
+- **Client ID をリポジトリにコミットしない**
+- `local_proxy/config.local.json` と `.env` は gitignore 済み
+- 例ファイル `config.local.example.json` だけを共有する
