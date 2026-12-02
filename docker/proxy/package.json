@@ -1,6 +1,6 @@
 {
   "name": "tcr-lookup-proxy",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "宅内 enrichment プロキシ（Yahoo Client ID 秘匿 + ISBN 書籍API + Open Food Facts）",
