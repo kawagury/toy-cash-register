@@ -68,6 +68,20 @@ body {
   position: relative;
 }
 
+.boot-loading {
+  place-items: center;
+  grid-template-rows: 1fr;
+  align-content: center;
+}
+
+.boot-loading-msg {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--ink-soft);
+}
+
 .welcome-shell {
   grid-template-rows: auto 1fr auto;
   align-items: stretch;

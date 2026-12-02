@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "./storage";
+import { getStoredJson, removeStoredJson, setStoredJson, STORAGE_KEYS } from "./storage";
 
 export interface AppSettings {
   soundEnabled: boolean;
@@ -59,7 +59,7 @@ export function idleGuideText(settings: AppSettings): {
 
 export function loadSettings(): AppSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.settings);
+    const raw = getStoredJson(STORAGE_KEYS.settings);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
@@ -71,9 +71,9 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+  setStoredJson(STORAGE_KEYS.settings, JSON.stringify(settings));
 }
 
 export function clearSettings(): void {
-  localStorage.removeItem(STORAGE_KEYS.settings);
+  removeStoredJson(STORAGE_KEYS.settings);
 }
