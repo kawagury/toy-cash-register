@@ -351,14 +351,19 @@ function syncNavHighlight(resetIfScreenChanged = true): void {
   } else {
     navScreenKey = key;
   }
-  const targets = collectNavTargets(root);
-  if (targets.length === 0) {
-    navIndex = 0;
-    clearNavHighlight(root);
-    return;
-  }
-  if (navIndex >= targets.length) navIndex = 0;
-  applyNavHighlightClass(targets, navIndex);
+  const apply = (): void => {
+    const targets = collectNavTargets(root);
+    if (targets.length === 0) {
+      navIndex = 0;
+      clearNavHighlight(root);
+      return;
+    }
+    if (navIndex >= targets.length) navIndex = 0;
+    applyNavHighlightClass(targets, navIndex);
+  };
+  apply();
+  // オーバーレイ描画直後の幾何が未確定な場合に備え、次フレームでも再適用
+  requestAnimationFrame(apply);
 }
 
 function moveHighlight(dir: ReturnType<typeof padKeyToDir>): void {
@@ -529,11 +534,7 @@ function skipPointCardScan(): void {
   beginProductScan();
 }
 
-function cartNeedsAbortConfirm(): boolean {
-  return state.cart.lines.length > 0;
-}
-
-/** 待ち受けへ戻る。カートに商品があれば確認ダイアログ。 */
+/** 待ち受けへ戻る。中断操作では確認ダイアログ（はい／いいえ）を出す。 */
 function requestAbort(): void {
   const screen = state.screen;
   if (screen.id === "idle") return;
@@ -542,24 +543,21 @@ function requestAbort(): void {
     return;
   }
   if (screen.id === "confirm-abort") {
+    // 確認中に再度 ABORT（X / 操作コード）→ はい相当
     goIdle();
     return;
   }
   if (screen.id === "staff-call") {
-    // 店員操作: 呼出解除して待ち受けへ
+    // 店員操作: 呼出解除して待ち受けへ（確認なし）
     stopStaffCallLoop();
     goIdle();
-    return;
-  }
-  if (cartNeedsAbortConfirm()) {
-    state.statusNote = "会計を中断しますか？";
-    setScreen({ id: "confirm-abort", resume: screen });
     return;
   }
   if (screen.id === "admin") {
     if (adminDomTab) adminScrollByTab[adminDomTab] = readAdminScroll();
   }
-  goIdle();
+  state.statusNote = "会計を中断しますか？";
+  setScreen({ id: "confirm-abort", resume: screen });
 }
 
 function cancelAbortConfirm(): void {
@@ -610,7 +608,13 @@ function acknowledgeStaffCall(): void {
 
 function canShowAbortButton(): boolean {
   const id = state.screen.id;
-  return id !== "idle" && id !== "staff-call" && id !== "thanks";
+  // 確認ダイアログ中は本体の中断ボタンを隠す（はい／いいえに集中）
+  return (
+    id !== "idle" &&
+    id !== "staff-call" &&
+    id !== "thanks" &&
+    id !== "confirm-abort"
+  );
 }
 
 function canShowStaffCallButton(): boolean {
@@ -620,7 +624,7 @@ function canShowStaffCallButton(): boolean {
 }
 
 function renderSessionChrome(): string {
-  // 中断／店員呼出はナビ先頭に載せない（誤 Enter 防止）。キー／操作コード／タップで操作。
+  // 中断／店員呼出もハイライトナビ対象（自動収集）。誤操作は中断確認ダイアログで防ぐ。
   const abort = canShowAbortButton()
     ? `<button type="button" class="btn session-btn" id="btn-abort">${R.chudan()}</button>`
     : "";
@@ -631,7 +635,7 @@ function renderSessionChrome(): string {
   return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
 }
 
-/** フッター用（ナビ対象外・保護者向け起動） */
+/** フッター用（パッド起動。自動収集でナビ対象） */
 function renderPadOpenControl(): string {
   return `<button type="button" class="pad-open-btn" id="btn-open-pad" title="Pi横の小型液晶向けパッド">パッドを${rb("開", "ひら")}く</button>`;
 }
@@ -1965,13 +1969,18 @@ function renderOverlay(): string {
   }
 
   if (s.id === "confirm-abort") {
+    const cartNote =
+      state.cart.lines.length > 0
+        ? `<p class="lead">カートの${R.naiyou()}は${R.kieru()}。</p>`
+        : "";
     return `<div class="overlay"><div class="panel">
       <h2>${R.kaikei()}を${R.chudan()}しますか？</h2>
-      <p class="lead">カートの${R.naiyou()}は${R.kieru()}。Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.machiuke()}へ。Esc でキャンセル。</p>
+      ${cartNote}
       <div class="welcome-actions">
-        <button type="button" class="btn danger" id="btn-abort-confirm" data-nav="abort-confirm">${R.chudan()}する</button>
-        <button type="button" class="btn" id="btn-abort-cancel" data-nav="abort-cancel">キャンセル</button>
+        <button type="button" class="btn danger" id="btn-abort-confirm">はい</button>
+        <button type="button" class="btn" id="btn-abort-cancel">いいえ</button>
       </div>
+      <p class="lead muted">Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.chudan()} · Esc でいいえ</p>
     </div></div>`;
   }
 
