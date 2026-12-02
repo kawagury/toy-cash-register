@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#0f4435" />
+    <title>ToyCashRegister パッド</title>
+    <style>
+      :root {
+        --bg: #0f4435;
+        --bg2: #1a6b52;
+        --ink: #f3fff8;
+        --ink-dim: rgba(243, 255, 248, 0.72);
+        --key: #1f7a5e;
+        --key-edge: #0a2e24;
+        --enter: #f0c24b;
+        --enter-ink: #14352c;
+        --esc: #b5471f;
+        --safe-t: env(safe-area-inset-top, 0px);
+        --safe-r: env(safe-area-inset-right, 0px);
+        --safe-b: env(safe-area-inset-bottom, 0px);
+        --safe-l: env(safe-area-inset-left, 0px);
+        font-family: "IBM Plex Sans JP", "Hiragino Sans", "Noto Sans JP", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: radial-gradient(120% 90% at 50% 0%, #1a6b52 0%, #0f4435 55%, #0a2e24 100%);
+        color: var(--ink);
+        overflow: hidden;
+        touch-action: manipulation;
+        user-select: none;
+      }
+      .pad {
+        min-height: 100dvh;
+        height: 100%;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        gap: 0.75rem;
+        padding: calc(0.75rem + var(--safe-t)) calc(0.85rem + var(--safe-r))
+          calc(0.85rem + var(--safe-b)) calc(0.85rem + var(--safe-l));
+      }
+      header h1 {
+        margin: 0;
+        font-size: clamp(1rem, 4.5vw, 1.25rem);
+        font-weight: 800;
+        letter-spacing: 0.02em;
+      }
+      header p {
+        margin: 0.25rem 0 0;
+        font-size: 0.78rem;
+        color: var(--ink-dim);
+        line-height: 1.35;
+      }
+      .status {
+        margin-top: 0.35rem;
+        font-size: 0.72rem;
+        color: var(--ink-dim);
+      }
+      .status.ok {
+        color: #b7f5d4;
+      }
+      .status.warn {
+        color: #ffd38a;
+      }
+      .pad-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        grid-template-rows: 1fr 1fr 1fr;
+        gap: 0.55rem;
+        max-width: 22rem;
+        width: 100%;
+        margin: 0 auto;
+        align-self: center;
+        aspect-ratio: 1 / 1.05;
+      }
+      .key {
+        border: 0;
+        border-radius: 0.85rem;
+        background: linear-gradient(180deg, #24936f, var(--key));
+        box-shadow: 0 0.28rem 0 var(--key-edge);
+        color: var(--ink);
+        font-size: clamp(1.4rem, 8vw, 2rem);
+        font-weight: 800;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        min-height: 0;
+      }
+      .key:active,
+      .key.is-down {
+        transform: translateY(0.16rem);
+        box-shadow: 0 0.12rem 0 var(--key-edge);
+      }
+      .key-up {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      .key-left {
+        grid-column: 1;
+        grid-row: 2;
+      }
+      .key-down {
+        grid-column: 2;
+        grid-row: 2;
+      }
+      .key-right {
+        grid-column: 3;
+        grid-row: 2;
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr 1.35fr;
+        gap: 0.55rem;
+        max-width: 22rem;
+        width: 100%;
+        margin: 0 auto;
+      }
+      .key-esc {
+        background: linear-gradient(180deg, #d86a42, var(--esc));
+        box-shadow: 0 0.28rem 0 #6e2a12;
+        font-size: clamp(1rem, 4.5vw, 1.25rem);
+        min-height: 3.6rem;
+      }
+      .key-enter {
+        background: linear-gradient(180deg, #ffe08a, var(--enter));
+        color: var(--enter-ink);
+        box-shadow: 0 0.28rem 0 #9a7a1e;
+        font-size: clamp(1.05rem, 5vw, 1.35rem);
+        min-height: 3.6rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="pad">
+      <header>
+        <h1>操作パッド</h1>
+        <p>方向キーで枠を移動 · Enter で決定 · Esc で戻る／取消</p>
+        <p class="status" id="status">接続準備中…</p>
+      </header>
+      <div class="pad-grid" role="group" aria-label="方向キー">
+        <button type="button" class="key key-up" data-key="ArrowUp" aria-label="上">↑</button>
+        <button type="button" class="key key-left" data-key="ArrowLeft" aria-label="左">←</button>
+        <button type="button" class="key key-down" data-key="ArrowDown" aria-label="下">↓</button>
+        <button type="button" class="key key-right" data-key="ArrowRight" aria-label="右">→</button>
+      </div>
+      <div class="actions" role="group" aria-label="決定と取消">
+        <button type="button" class="key key-esc" data-key="Escape" aria-label="戻る">Esc</button>
+        <button type="button" class="key key-enter" data-key="Enter" aria-label="決定">Enter</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var CHANNEL = "toy-cash-register-pad";
+        var STORAGE_KEY = "tcr.pad.broadcast.v1";
+        var statusEl = document.getElementById("status");
+        var channel = null;
+        var linked = false;
+
+        function setStatus(text, kind) {
+          statusEl.textContent = text;
+          statusEl.className = "status" + (kind ? " " + kind : "");
+        }
+
+        try {
+          channel = new BroadcastChannel(CHANNEL);
+          linked = true;
+          setStatus("BroadcastChannel で本体と連携中", "ok");
+        } catch (e) {
+          channel = null;
+          setStatus("フォールバック連携（storage / opener）", "warn");
+        }
+
+        if (window.opener && !window.opener.closed) {
+          linked = true;
+          if (!channel) setStatus("opener.postMessage で本体と連携中", "ok");
+        } else if (!channel) {
+          setStatus("本体と同じオリジンから「パッドを開く」で起動してください", "warn");
+        }
+
+        function sendKey(key) {
+          var msg = { v: 1, type: "key", key: key, t: Date.now() };
+          var sent = false;
+          // 優先: BroadcastChannel。失敗時のみ storage / opener へ（二重配信を避ける）
+          if (channel) {
+            try {
+              channel.postMessage(msg);
+              sent = true;
+            } catch (e) {
+              sent = false;
+            }
+          }
+          if (!sent) {
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(msg));
+              sent = true;
+            } catch (e) {
+              /* ignore */
+            }
+            if (window.opener && !window.opener.closed) {
+              try {
+                window.opener.postMessage(msg, window.location.origin);
+              } catch (e) {
+                /* ignore */
+              }
+            }
+          }
+        }
+
+        function pressVisual(btn) {
+          btn.classList.add("is-down");
+          window.setTimeout(function () {
+            btn.classList.remove("is-down");
+          }, 120);
+        }
+
+        document.querySelectorAll("[data-key]").forEach(function (btn) {
+          var fire = function (e) {
+            e.preventDefault();
+            pressVisual(btn);
+            sendKey(btn.getAttribute("data-key"));
+          };
+          btn.addEventListener("pointerdown", fire);
+          btn.addEventListener("click", function (e) {
+            e.preventDefault();
+          });
+        });
+
+        document.addEventListener("keydown", function (e) {
+          var map = {
+            ArrowUp: 1,
+            ArrowDown: 1,
+            ArrowLeft: 1,
+            ArrowRight: 1,
+            Enter: 1,
+            Escape: 1,
+          };
+          if (!map[e.key]) return;
+          e.preventDefault();
+          if (e.repeat) return;
+          var btn = document.querySelector('[data-key="' + e.key + '"]');
+          if (btn) pressVisual(btn);
+          sendKey(e.key);
+        });
+      })();
+    </script>
+  </body>
+</html>
