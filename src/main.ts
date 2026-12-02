@@ -38,6 +38,7 @@ import {
 import {
   BAG_PRODUCT_JAN,
   DEFAULT_BAG_PRICE_YEN,
+  DEFAULT_SETTINGS,
   idleGuideText,
   loadSettings,
   normalizeBagPriceYen,
@@ -57,7 +58,8 @@ import {
 import {
   clearAllAppStorage,
   estimateStoredBytes,
-  LOCAL_STORAGE_SOFT_LIMIT_BYTES,
+  IDB_SOFT_LIMIT_BYTES,
+  initStorage,
 } from "./lib/storage";
 import {
   playCheckout,
@@ -133,15 +135,14 @@ interface AppState {
 type AdminScrollPos = { panel: number; list: number };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
-seedDemoProducts();
 
 const state: AppState = {
   cart: emptyCart(),
   lastProduct: null,
   flash: null,
   screen: { id: "idle" },
-  settings: loadSettings(),
-  statusNote: idleGuideText(loadSettings()).statusNote,
+  settings: { ...DEFAULT_SETTINGS },
+  statusNote: "読み込み中…",
   memberId: null,
   masterEditJan: null,
   masterMessage: "",
@@ -1383,7 +1384,7 @@ function renderSettingsTab(): string {
   const st = state.settings;
   const used = estimateStoredBytes();
   const usedKb = Math.max(1, Math.round(used / 1024));
-  const limitMb = Math.round(LOCAL_STORAGE_SOFT_LIMIT_BYTES / (1024 * 1024));
+  const limitMb = Math.round(IDB_SOFT_LIMIT_BYTES / (1024 * 1024));
   const healthTarget = st.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
   return `
     ${renderAdminTabs("settings")}
@@ -1441,9 +1442,9 @@ function renderSettingsTab(): string {
 
     <div class="admin-actions">
       <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作コードを印刷（QR／バーコード）</a>
-      <button type="button" class="btn danger" id="btn-clear-all-storage">LocalStorageを全消去</button>
+      <button type="button" class="btn danger" id="btn-clear-all-storage">端末の保存データを全消去</button>
     </div>
-    <p class="lead muted">保存量の目安: 約 ${usedKb} KB（上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
+    <p class="lead muted">保存量の目安: 約 ${usedKb} KB（IndexedDB・上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
     <p class="lead">Esc で戻る</p>
   `;
 }
@@ -2040,7 +2041,7 @@ function wireAdminUi(): void {
     seedDemoProducts();
     state.settings = loadSettings();
     state.masterEditJan = null;
-    state.masterMessage = "LocalStorage を消してデモ商品を入れ直しました";
+    state.masterMessage = "保存データを消してデモ商品を入れ直しました";
     state.proxyGuideMessage = "";
     state.statusNote = "データを消去しました";
     setScreen({ id: "admin", tab: "settings" });
@@ -2206,18 +2207,36 @@ function escapeAttr(s: string): string {
   return escapeHtml(s).replaceAll("'", "&#39;");
 }
 
-document.addEventListener("keydown", onKeyDown);
-document.addEventListener("click", (e) => {
-  void unlockAudio();
-  const target = e.target as HTMLElement | null;
-  if (
-    target &&
-    (target.closest("input, textarea, select, button, a, label") ||
-      isAdminScreen())
-  ) {
-    return;
-  }
-  focusScan();
-});
+function renderBootLoading(): void {
+  root.innerHTML = `
+    <div class="app shell boot-loading" role="status" aria-live="polite">
+      <p class="boot-loading-msg">読み込み中…</p>
+    </div>
+  `;
+}
 
-render();
+async function boot(): Promise<void> {
+  renderBootLoading();
+  await initStorage();
+  seedDemoProducts();
+  state.settings = loadSettings();
+  state.statusNote = idleGuideText(state.settings).statusNote;
+
+  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("click", (e) => {
+    void unlockAudio();
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.closest("input, textarea, select, button, a, label") ||
+        isAdminScreen())
+    ) {
+      return;
+    }
+    focusScan();
+  });
+
+  render();
+}
+
+void boot();

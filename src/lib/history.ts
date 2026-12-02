@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "./storage";
+import { getStoredJson, removeStoredJson, setStoredJson, STORAGE_KEYS } from "./storage";
 import type { CartLine } from "./cart";
 
 export type PaymentMethod = "cash" | "cashless";
@@ -25,7 +25,7 @@ const MAX_RECORDS = 200;
 
 function loadRaw(): PaymentRecord[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.history);
+    const raw = getStoredJson(STORAGE_KEYS.history);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PaymentRecord[];
     return Array.isArray(parsed) ? parsed : [];
@@ -35,7 +35,7 @@ function loadRaw(): PaymentRecord[] {
 }
 
 function saveRaw(records: PaymentRecord[]): void {
-  localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(records));
+  setStoredJson(STORAGE_KEYS.history, JSON.stringify(records));
 }
 
 function snapshotLines(lines: CartLine[]): PaymentLineSnapshot[] {
@@ -75,7 +75,7 @@ export function recordPayment(input: {
 }
 
 export function clearPaymentHistory(): void {
-  localStorage.removeItem(STORAGE_KEYS.history);
+  removeStoredJson(STORAGE_KEYS.history);
 }
 
 export function paymentMethodLabel(method: PaymentMethod): string {
