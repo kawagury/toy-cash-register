@@ -1,11 +1,11 @@
+import { STORAGE_KEYS } from "./storage";
+
 export interface AppSettings {
   soundEnabled: boolean;
   speechEnabled: boolean;
   enrichmentEnabled: boolean;
   apiBaseUrl: string;
 }
-
-const STORAGE_KEY = "tcr.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export function loadSettings(): AppSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEYS.settings);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return { ...DEFAULT_SETTINGS, ...parsed };
@@ -26,5 +26,9 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+}
+
+export function clearSettings(): void {
+  localStorage.removeItem(STORAGE_KEYS.settings);
 }

@@ -1,5 +1,6 @@
-import { DEMO_JANS } from "./jan";
+import { DEMO_JANS, normalizeAndValidate } from "./jan";
 import { arbitraryPrice, plausiblePrice } from "./price";
+import { STORAGE_KEYS } from "./storage";
 
 export type PriceSource = "external" | "plausible" | "arbitrary" | "manual";
 export type ProductSource =
@@ -19,7 +20,15 @@ export interface Product {
   updated_at: string;
 }
 
-const STORAGE_KEY = "tcr.master.v1";
+export interface ManualProductInput {
+  jan: string;
+  name: string;
+  price: number;
+}
+
+export type ManualSaveResult =
+  | { ok: true; product: Product }
+  | { ok: false; error: string };
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -27,7 +36,7 @@ function nowIso(): string {
 
 function loadRaw(): Record<string, Product> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEYS.master);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, Product>;
     return parsed && typeof parsed === "object" ? parsed : {};
@@ -37,7 +46,7 @@ function loadRaw(): Record<string, Product> {
 }
 
 function saveRaw(map: Record<string, Product>): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  localStorage.setItem(STORAGE_KEYS.master, JSON.stringify(map));
 }
 
 export function seedDemoProducts(): void {
@@ -117,4 +126,51 @@ export function listProducts(): Product[] {
   return Object.values(loadRaw()).sort((a, b) =>
     a.updated_at < b.updated_at ? 1 : -1,
   );
+}
+
+export function deleteProduct(jan: string): boolean {
+  const map = loadRaw();
+  if (!map[jan]) return false;
+  delete map[jan];
+  saveRaw(map);
+  return true;
+}
+
+export function clearMaster(): void {
+  localStorage.removeItem(STORAGE_KEYS.master);
+}
+
+/** 保護者マスタ編集: 追加／上書き（JAN は正規化＋CD 検証） */
+export function saveManualProduct(input: ManualProductInput): ManualSaveResult {
+  const janResult = normalizeAndValidate(input.jan);
+  if (!janResult.ok) {
+    const message =
+      janResult.reason === "bad_check_digit"
+        ? "JAN のチェックディジットが合いません"
+        : janResult.reason === "bad_length"
+          ? "JAN のけたすうが正しくありません"
+          : "JAN を正しく入力してください";
+    return { ok: false, error: message };
+  }
+
+  const name = input.name.trim().slice(0, 40);
+  if (!name) {
+    return { ok: false, error: "商品名を入力してください" };
+  }
+
+  const price = Math.round(Number(input.price));
+  if (!Number.isFinite(price) || price < 0) {
+    return { ok: false, error: "価格は 0 以上の整数で入力してください" };
+  }
+
+  const product = upsertProduct({
+    jan: janResult.normalized,
+    name,
+    price,
+    price_source: "manual",
+    provisional: false,
+    source: "manual",
+    updated_at: nowIso(),
+  });
+  return { ok: true, product };
 }
