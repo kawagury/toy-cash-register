@@ -578,10 +578,11 @@ function renderSettingsTab(): string {
       <label class="check"><input type="checkbox" name="sound" ${st.soundEnabled ? "checked" : ""}/> 効果音</label>
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
       <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
-      <label>宅内APIのURL（空なら Pages のみ）
+      <label>宅内APIのURL（Yahooプロキシ。空ならOFFのみ・キー不要）
         <input type="url" name="api" placeholder="http://192.168.x.x:8787/" value="${escapeAttr(st.apiBaseUrl)}" />
       </label>
     </form>
+    <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一／だめなら Open Food Facts。URL空 → Open Food Facts のみ（キー不要・主に食品名）。Client ID はアプリに入れず宅内プロキシの環境変数へ。</p>
     <div class="admin-actions">
       <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作QRを印刷</a>
       <button type="button" class="btn danger" id="btn-clear-all-storage">LocalStorageを全消去</button>
@@ -589,6 +590,24 @@ function renderSettingsTab(): string {
     <p class="lead muted">保存量の目安: 約 ${usedKb} KB（上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
     <p class="lead">Esc でもどる</p>
   `;
+}
+
+/** Yahoo / OFF 利用時の規定クレジット（改変しない） */
+function renderAttribution(): string {
+  if (!state.settings.enrichmentEnabled) return "";
+  const hasProxy = Boolean(state.settings.apiBaseUrl.trim());
+  const parts: string[] = [];
+  if (hasProxy) {
+    parts.push(
+      `<a class="attr-link" href="https://developer.yahoo.co.jp/about" target="_blank" rel="noopener noreferrer">Webサービス by Yahoo! JAPAN</a>` +
+        ` <a class="attr-link muted" href="https://developer.yahoo.co.jp/webapi/shopping/v3/itemsearch.html" target="_blank" rel="noopener noreferrer">商品検索API</a>`,
+    );
+  }
+  parts.push(
+    `<a class="attr-link muted" href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>` +
+      ` <span class="muted">(ODbL)</span>`,
+  );
+  return `<p class="api-attribution" aria-label="外部データクレジット">${parts.join(" · ")}</p>`;
 }
 
 function renderMasterTab(): string {
@@ -809,7 +828,10 @@ function render(): void {
         <span><kbd>S</kbd> 音</span>
         <span><kbd>,</kbd> 設定</span>
       </div>
-      <footer class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</footer>
+      <footer class="app-footer">
+        ${renderAttribution()}
+        <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
+      </footer>
       <input class="scan-input" id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" />
       ${renderOverlay()}
     </div>

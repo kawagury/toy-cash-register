@@ -266,8 +266,36 @@ body {
   padding: 0.05rem 0.35rem;
 }
 
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+}
+
+.api-attribution {
+  margin: 0;
+  flex: 1 1 12rem;
+  font-size: 0.62rem;
+  line-height: 1.35;
+  color: rgba(61, 95, 84, 0.78);
+}
+
+.api-attribution .attr-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+}
+
+.api-attribution .muted {
+  opacity: 0.85;
+}
+
 .app-version {
   margin: 0;
+  margin-left: auto;
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
