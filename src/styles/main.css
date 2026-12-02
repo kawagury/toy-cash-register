@@ -266,6 +266,17 @@ body {
   padding: 0.05rem 0.35rem;
 }
 
+.app-version {
+  margin: 0;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: rgba(61, 95, 84, 0.72);
+  text-align: right;
+  line-height: 1.2;
+  user-select: none;
+}
+
 .scan-input {
   position: absolute;
   opacity: 0;
