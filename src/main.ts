@@ -64,7 +64,7 @@ import {
   speak,
   unlockAudio,
 } from "./lib/audio";
-import { R } from "./lib/ruby";
+import { R, rb } from "./lib/ruby";
 
 type AdminTab = "settings" | "master" | "history";
 
@@ -82,12 +82,12 @@ type Screen =
       /** 会計開始時の合計（清算後も表示用に保持） */
       total: number;
     }
-  /** キャッシュレス: CPM/MPM 選択 */
+  /** キャッシュレス: カメラ読取／スマホ画面読取の選択（内部 mode は cpm/mpm） */
   | { id: "cashless-select" }
   /**
    * キャッシュレス実行
-   * - cpm: ready=客のコード待ち（スキャナ読取）
-   * - mpm: ready=画面にコード表示→「読み取りました」
+   * - cpm: ready=カメラで客のコード待ち（スキャナ読取）
+   * - mpm: ready=スマホ画面のコード表示→「読み取りました」
    */
   | {
       id: "cashless";
@@ -95,6 +95,8 @@ type Screen =
       phase: "ready" | "processing" | "done";
       qrDataUrl: string | null;
     }
+  /** 決済後のお礼（タイムアウト／スキャンで待受へ） */
+  | { id: "thanks" }
   | { id: "admin"; tab: AdminTab }
   | { id: "confirm-clear" }
   | { id: "confirm-abort"; resume: Screen }
@@ -116,7 +118,7 @@ interface AppState {
   screen: Screen;
   settings: AppSettings;
   statusNote: string;
-  /** 会員カード読取結果（デモ用・任意） */
+  /** ポイントカード読取結果（デモ用・任意） */
   memberId: string | null;
   masterEditJan: string | null;
   masterMessage: string;
@@ -370,6 +372,40 @@ function goIdle(): void {
   focusScan();
 }
 
+/** 決済完了後のお礼画面。数秒で待受、スキャンでも即待受へ。 */
+function goThanks(): void {
+  checkoutEpoch += 1;
+  const epoch = checkoutEpoch;
+  stopStaffCallLoop();
+  staffAssistUnlocked = false;
+  if (errorTimer) {
+    window.clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  screenBeforeAdmin = null;
+  adminDomTab = null;
+  state.cart = clearCart();
+  state.lastProduct = null;
+  state.memberId = null;
+  state.masterEditJan = null;
+  state.masterMessage = "";
+  state.flash = null;
+  state.statusNote = "ありがとうございました";
+  state.screen = { id: "thanks" };
+  render();
+  focusScan();
+  window.setTimeout(() => {
+    if (epoch !== checkoutEpoch) return;
+    if (state.screen.id === "thanks") goIdle();
+  }, 4800);
+}
+
+function skipPointCardScan(): void {
+  state.memberId = null;
+  state.statusNote = "ポイントカードなしで続けます";
+  beginProductScan();
+}
+
 function cartNeedsAbortConfirm(): boolean {
   return state.cart.lines.length > 0;
 }
@@ -378,6 +414,10 @@ function cartNeedsAbortConfirm(): boolean {
 function requestAbort(): void {
   const screen = state.screen;
   if (screen.id === "idle") return;
+  if (screen.id === "thanks") {
+    goIdle();
+    return;
+  }
   if (screen.id === "confirm-abort") {
     goIdle();
     return;
@@ -447,13 +487,13 @@ function acknowledgeStaffCall(): void {
 
 function canShowAbortButton(): boolean {
   const id = state.screen.id;
-  return id !== "idle" && id !== "staff-call";
+  return id !== "idle" && id !== "staff-call" && id !== "thanks";
 }
 
 function canShowStaffCallButton(): boolean {
   if (!state.settings.selfCheckoutMode) return false;
   const id = state.screen.id;
-  return id !== "staff-call" && id !== "admin";
+  return id !== "staff-call" && id !== "admin" && id !== "thanks";
 }
 
 function renderSessionChrome(): string {
@@ -491,13 +531,13 @@ function startSession(): void {
   state.cart = clearCart();
   state.lastProduct = null;
   state.memberId = null;
-  state.statusNote = "会員カードの有無を確認してください";
+  state.statusNote = "ポイントカードの有無を確認してください";
   setScreen({ id: "member-ask" });
 }
 
 function beginProductScan(): void {
   state.statusNote = state.memberId
-    ? "会員を確認しました。商品をスキャンしてください"
+    ? "ポイントカードを確認しました。商品をスキャンしてください"
     : "商品をスキャンしてください";
   goRegister();
 }
@@ -506,7 +546,7 @@ function acceptMemberCard(raw: string): void {
   const id = raw.trim().slice(0, 32);
   if (!id) return;
   state.memberId = id;
-  state.statusNote = "会員カードを読み取りました";
+  state.statusNote = "ポイントカードを読み取りました";
   withSound(playSuccess);
   beginProductScan();
 }
@@ -644,7 +684,7 @@ function dispatchCommand(cmd: AppCommand): void {
     }
     case "MEMBER:YES": {
       if (screen.id === "member-ask") {
-        state.statusNote = "会員カードをスキャンしてください";
+        state.statusNote = "ポイントカードをスキャンしてください";
         setScreen({ id: "member-scan" });
       }
       return;
@@ -700,8 +740,12 @@ function dispatchCommand(cmd: AppCommand): void {
         return;
       }
       if (screen.id === "member-scan") {
-        state.statusNote = "会員カードの有無を確認してください";
+        state.statusNote = "ポイントカードの有無を確認してください";
         setScreen({ id: "member-ask" });
+        return;
+      }
+      if (screen.id === "thanks") {
+        goIdle();
         return;
       }
       if (screen.id === "confirm-clear") {
@@ -800,6 +844,8 @@ function dispatchCommand(cmd: AppCommand): void {
     case "CONFIRM": {
       if (screen.id === "idle") {
         startSession();
+      } else if (screen.id === "thanks") {
+        goIdle();
       } else if (screen.id === "cash") {
         confirmCash();
       } else if (
@@ -867,7 +913,7 @@ function dispatchCommand(cmd: AppCommand): void {
 
 function startCpmPay(): void {
   checkoutEpoch += 1;
-  state.statusNote = "お客の支払いコードをスキャンしてください";
+  state.statusNote = "お客の支払いコードをカメラで読み取ってください";
   setScreen({
     id: "cashless",
     mode: "cpm",
@@ -885,7 +931,7 @@ async function startMpmPay(): Promise<void> {
     width: 512,
     color: { dark: "#0f4435", light: "#ffffff" },
   });
-  state.statusNote = "画面のコードをお客に読み取ってもらってください";
+  state.statusNote = "スマホ画面のコードをお客に読み取ってもらってください";
   setScreen({
     id: "cashless",
     mode: "mpm",
@@ -894,7 +940,7 @@ async function startMpmPay(): Promise<void> {
   });
 }
 
-/** CPM: スキャナで客のコードを読んだ／MPM: 「読み取りました」 */
+/** カメラ読取: スキャナで客のコードを読んだ／スマホ画面: 「読み取りました」 */
 function beginCashlessProcessing(): void {
   if (state.screen.id !== "cashless" || state.screen.phase !== "ready") return;
   const mode = state.screen.mode;
@@ -924,8 +970,8 @@ function beginCashlessProcessing(): void {
     state.memberId = null;
     state.statusNote =
       mode === "cpm"
-        ? "CPM支払いが完了しました"
-        : "MPM支払いが完了しました";
+        ? "カメラ読み取りの支払いが完了しました"
+        : "スマホ画面読み取りの支払いが完了しました";
     setScreen({
       id: "cashless",
       mode,
@@ -934,8 +980,8 @@ function beginCashlessProcessing(): void {
     });
     window.setTimeout(() => {
       if (epoch !== checkoutEpoch) return;
-      if (state.screen.id === "cashless") goIdle();
-    }, 1600);
+      if (state.screen.id === "cashless") goThanks();
+    }, 900);
   }, 1500);
 }
 
@@ -975,8 +1021,7 @@ function confirmCash(): void {
   speak(`おつりは ${change} 円です`, state.settings.speechEnabled);
   window.setTimeout(() => {
     if (epoch !== checkoutEpoch) return;
-    state.statusNote = "ありがとうございました";
-    if (state.screen.id === "cash") goIdle();
+    if (state.screen.id === "cash") goThanks();
   }, 2200);
 }
 
@@ -984,6 +1029,12 @@ function onScanLine(text: string): void {
   const value = text.trim();
   if (!value) return;
   void unlockAudio();
+
+  // ありがとう画面: スキャンで強制的に待受へ
+  if (state.screen.id === "thanks") {
+    goIdle();
+    return;
+  }
 
   if (isCommandPayload(value)) {
     const cmd = parseCommand(value);
@@ -995,13 +1046,13 @@ function onScanLine(text: string): void {
     return;
   }
 
-  // 会員カード読取
+  // ポイントカード読取
   if (state.screen.id === "member-scan") {
     acceptMemberCard(value);
     return;
   }
 
-  // CPM: 客の支払いコード（任意バーコード）を読んで決済待ちへ
+  // カメラ読取: 客の支払いコード（任意バーコード）を読んで決済待ちへ
   if (
     state.screen.id === "cashless" &&
     state.screen.mode === "cpm" &&
@@ -1059,6 +1110,7 @@ function onKeyDown(e: KeyboardEvent): void {
     // スキャン確定は input の keydown / change で処理
     if (
       state.screen.id === "idle" ||
+      state.screen.id === "thanks" ||
       state.screen.id === "cash" ||
       state.screen.id === "confirm-clear" ||
       state.screen.id === "confirm-abort" ||
@@ -1478,7 +1530,8 @@ function isWelcomeScreen(): boolean {
     id === "idle" ||
     id === "member-ask" ||
     id === "member-scan" ||
-    id === "staff-call"
+    id === "staff-call" ||
+    id === "thanks"
   );
 }
 
@@ -1508,14 +1561,14 @@ function renderWelcome(): void {
         ${bagAnim}
         ${guideBlock}
         <div class="idle-start-actions">
-          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag">${R.rejiBukuroKounyu()}</button>
-          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag">${R.maiBagSet()}</button>
+          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
+          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
         </div>
         <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code>（どちらも開始）</p>
       </div>`;
   } else if (s.id === "member-ask") {
     body = `<div class="welcome-panel">
-        <h1>${R.kaiin()}カードはお持ちですか？</h1>
+        <h1>${R.pointCard()}はお${rb("持", "も")}ちですか？</h1>
         <div class="welcome-actions">
           <button type="button" class="btn primary" id="btn-member-yes">はい</button>
           <button type="button" class="btn" id="btn-member-no">いいえ</button>
@@ -1524,9 +1577,22 @@ function renderWelcome(): void {
       </div>`;
   } else if (s.id === "member-scan") {
     body = `<div class="welcome-panel">
-        <h1>${R.kaiin()}カードをスキャン</h1>
+        <h1>${R.pointCard()}をスキャン</h1>
         <p class="lead">カードのバーコードを${R.yomitori()}ってください</p>
-        <p class="lead muted">Esc で${R.modoru()}</p>
+        <div class="welcome-actions">
+          <button type="button" class="btn" id="btn-member-skip">${R.torikeshi()}（スキップ）</button>
+        </div>
+        <p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>
+      </div>`;
+  } else if (s.id === "thanks") {
+    body = `<div class="welcome-panel thanks-panel">
+        <div class="thanks-burst" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="thanks-seal" aria-hidden="true"></div>
+        <h1 class="thanks-title">${R.arigatou()}</h1>
+        <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも進みます</p>
+        <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>
       </div>`;
   } else if (s.id === "staff-call") {
     body = `<div class="welcome-panel staff-call-panel">
@@ -1535,10 +1601,10 @@ function renderWelcome(): void {
         <h1>${R.tenin()}を${R.yobidashi()}しています</h1>
         <p class="lead">${R.sukoshi()}${R.matsu()}ください。${R.tenin()}が${R.kaijoSuru()}。</p>
         <div class="welcome-actions staff-dismiss-actions">
-          <button type="button" class="btn primary" id="btn-staff-ack">${R.kaijo()}して${R.modoru()}</button>
+          <button type="button" class="btn primary" id="btn-staff-ack">${R.kaijoShiteModoru()}</button>
           <button type="button" class="btn" id="btn-staff-idle">${R.machiuke()}へ</button>
         </div>
-        <p class="lead muted">管理キー <kbd>,</kbd> · 操作コード <code>TCR:CMD:STAFF:ACK</code>（解除後に取消・クリア可）</p>
+        <p class="lead muted">管理キー <kbd>,</kbd> · 操作コード <code>TCR:CMD:STAFF:ACK</code>（${R.kaijo()}後に${R.torikeshi()}・クリア可）</p>
       </div>`;
   }
 
@@ -1573,6 +1639,10 @@ function wireWelcomeUi(): void {
   root.querySelector("#btn-member-no")?.addEventListener("click", () => {
     void unlockAudio();
     dispatchCommand("MEMBER:NO");
+  });
+  root.querySelector("#btn-member-skip")?.addEventListener("click", () => {
+    void unlockAudio();
+    skipPointCardScan();
   });
 }
 
@@ -1610,19 +1680,19 @@ function renderOverlay(): string {
       <p class="lead">${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
         <div class="choice">
-          <strong>CPM</strong>
-          <span>${R.kyaku()}のコードをスキャナで${R.yomitori()}る</span>
+          <strong>${R.cameraYomitori()}</strong>
+          <span>${R.kyaku()}のスマホコードをスキャナで${R.yomitori()}る</span>
           <span>キー <kbd>1</kbd> · <code>TCR:CMD:PAY:CPM</code></span>
         </div>
         <div class="choice">
-          <strong>MPM</strong>
+          <strong>${R.sumahoGamenYomitori()}</strong>
           <span>${R.gamen()}にコードを${R.hyoji()}→「${R.yomitori()}りました」</span>
           <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
         </div>
       </div>
       <div class="welcome-actions">
-        <button type="button" class="btn primary" id="btn-pay-cpm">CPM</button>
-        <button type="button" class="btn primary" id="btn-pay-mpm">MPM</button>
+        <button type="button" class="btn primary" id="btn-pay-cpm">${R.cameraYomitori()}</button>
+        <button type="button" class="btn primary" id="btn-pay-mpm">${R.sumahoGamenYomitori()}</button>
       </div>
       <p class="lead">Esc で${R.modoru()}</p>
     </div></div>`;
@@ -1650,30 +1720,33 @@ function renderOverlay(): string {
     if (s.mode === "cpm") {
       if (s.phase === "ready") {
         return `<div class="overlay"><div class="panel">
-          <h2>CPM</h2>
+          <h2>${R.cameraYomitori()}</h2>
           <p class="lead">${R.kyaku()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
-          <p class="big muted">スキャン待ち</p>
-          <p class="status-msg">※実際の決済は行いません（デモ）</p>
+          <p class="big muted">${R.scanMachi()}</p>
+          <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
           <p class="lead">Esc で${R.modoru()}</p>
         </div></div>`;
       }
-      const phaseLabel = s.phase === "processing" ? "決済待ち…" : "完了";
+      const phaseLabel =
+        s.phase === "processing"
+          ? `${R.kessai()}${rb("待", "ま")}ち…`
+          : R.kanryou();
       return `<div class="overlay"><div class="panel">
-        <h2>CPM</h2>
+        <h2>${R.cameraYomitori()}</h2>
         <div class="qr-caption">${phaseLabel}</div>
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
-        <p class="status-msg">※実際の決済は行いません（デモ）</p>
+        <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
       </div></div>`;
     }
-    // MPM
+    // スマホ画面を読み取り（旧 MPM）
     const phaseLabel =
       s.phase === "ready"
-        ? "このコードをお客に読み取ってもらう"
+        ? `このコードをお${R.kyaku()}に${R.yomitori()}ってもらう`
         : s.phase === "processing"
-          ? "決済待ち…"
-          : "完了";
+          ? `${R.kessai()}${rb("待", "ま")}ち…`
+          : R.kanryou();
     return `<div class="overlay"><div class="panel">
-      <h2>MPM</h2>
+      <h2>${R.sumahoGamenYomitori()}</h2>
       <div class="qr-wrap">
         ${
           s.qrDataUrl
@@ -1688,7 +1761,7 @@ function renderOverlay(): string {
                <p class="lead muted">Enter / <code>TCR:CMD:CONFIRM</code></p>`
             : ""
         }
-        <p class="status-msg">※実際の決済は行いません（デモ）</p>
+        <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
       </div>
     </div></div>`;
   }
@@ -1696,7 +1769,7 @@ function renderOverlay(): string {
   if (s.id === "confirm-clear") {
     return `<div class="overlay"><div class="panel">
       <h2>カートをクリアしますか？</h2>
-      <p class="lead">もう一度 <kbd>C</kbd> または Enter / 操作QRでクリア。Esc でキャンセル。</p>
+      <p class="lead">もう${rb("一度", "いちど")} <kbd>C</kbd> または Enter / 操作QRでクリア。Esc でキャンセル。</p>
     </div></div>`;
   }
 
@@ -1750,13 +1823,13 @@ function render(): void {
         </div>
         <section class="totals ${flashClass}" aria-label="合計と点数">
           <div class="totals-inline">
-            <div class="totals-block">
-              <span class="label">${R.goukei()}</span>
-              <span class="total-value">${formatYen(total)}</span>
-            </div>
             <div class="totals-block totals-count">
               <span class="label">${R.tensuu()}</span>
               <span class="count-value">${itemCount}${R.ten()}</span>
+            </div>
+            <div class="totals-block totals-amount">
+              <span class="label">${R.goukei()}</span>
+              <span class="total-value">${formatYen(total)}</span>
             </div>
           </div>
         </section>
@@ -1775,7 +1848,7 @@ function render(): void {
         }
         ${
           state.memberId
-            ? `<div class="member-chip">${R.kaiin()} <code>${escapeHtml(state.memberId)}</code></div>`
+            ? `<div class="member-chip">${R.pointCard()} <code>${escapeHtml(state.memberId)}</code></div>`
             : ""
         }
       </section>
