@@ -143,6 +143,8 @@ ruby,
 ruby.rb {
   ruby-position: over;
   ruby-align: center;
+  /* 親（ボタン等）の色をそのまま受け取る */
+  color: inherit;
 }
 
 ruby rt,
@@ -150,7 +152,9 @@ ruby.rb rt {
   font-size: 0.42em;
   font-weight: 700;
   line-height: 1.05;
-  color: var(--ink-soft);
+  /* 本文と同じ色（暗いボタン上は明るく、明るい背景上は暗く） */
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
 }
 
 ruby rp,
@@ -228,7 +232,9 @@ ruby.rb rp {
   font-size: clamp(1.45rem, 5vw, 2rem);
   font-weight: 800;
   color: var(--accent-deep);
-  line-height: 1.35;
+  /* Chrome モバイルでもルビが行高を押し潰さないよう余裕を取る */
+  line-height: 1.7;
+  padding-top: 0.15em;
 }
 
 .brand-mark {
@@ -238,6 +244,8 @@ ruby.rb rp {
   font-size: clamp(1.2rem, 4vw, 1.6rem);
   letter-spacing: 0.04em;
   color: var(--accent-deep);
+  line-height: 1.7;
+  padding-top: 0.1em;
 }
 
 .idle-panel {
@@ -529,7 +537,7 @@ ruby.rb rp {
   font-size: clamp(1.55rem, 6vw, 2.15rem);
   font-weight: 800;
   color: var(--accent-deep);
-  line-height: 1.4;
+  line-height: 1.55;
   animation: thanks-title-in 650ms ease-out 120ms both;
 }
 
@@ -550,6 +558,7 @@ ruby.rb rp {
   margin: 0;
   font-size: 0.9rem;
   color: var(--ink-soft);
+  line-height: 1.85;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1036,12 +1045,15 @@ ruby.rb rp {
   font-family: var(--font-display);
   font-size: clamp(1.4rem, 5vw, 1.9rem);
   font-weight: 800;
+  line-height: 1.65;
+  padding-top: 0.12em;
 }
 
 .panel .lead {
   margin: 0;
   color: var(--ink-soft);
   font-size: 0.95rem;
+  line-height: 1.85;
 }
 
 .panel .big {
@@ -1128,7 +1140,7 @@ button.choice.choice-btn-primary {
 .choice strong {
   font-family: var(--font-display);
   font-size: 1.15rem;
-  line-height: 1.35;
+  line-height: 1.55;
 }
 
 button.choice.choice-btn strong {
@@ -1353,6 +1365,7 @@ button.choice.choice-btn strong {
 .muted {
   color: var(--ink-soft);
   font-size: 0.82rem;
+  line-height: 1.85;
 }
 
 .form-msg {

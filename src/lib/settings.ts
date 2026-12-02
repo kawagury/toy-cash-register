@@ -43,14 +43,14 @@ export function idleGuideText(settings: AppSettings): {
       panelHtml:
         `<ruby>袋<rp>（</rp><rt>ふくろ</rt><rp>）</rp></ruby>またはマイバッグを` +
         `<ruby>台<rp>（</rp><rt>だい</rt><rp>）</rp></ruby>にセットして、` +
-        `下のボタンを` +
+        `<ruby>下<rp>（</rp><rt>した</rt><rp>）</rp></ruby>のボタンを` +
         `<ruby>選<rp>（</rp><rt>えら</rt><rp>）</rp></ruby>んでください`,
     };
   }
   return {
     statusNote: "下のボタンを選んで会計を始めてください",
     panelHtml:
-      `下のボタンを` +
+      `<ruby>下<rp>（</rp><rt>した</rt><rp>）</rp></ruby>のボタンを` +
       `<ruby>選<rp>（</rp><rt>えら</rt><rp>）</rp></ruby>んで` +
       `<ruby>会計<rp>（</rp><rt>かいけい</rt><rp>）</rp></ruby>を` +
       `<ruby>始<rp>（</rp><rt>はじ</rt><rp>）</rp></ruby>めてください`,
