@@ -20,6 +20,8 @@
   --font-body: "IBM Plex Sans JP", "M PLUS Rounded 1c", sans-serif;
   --radius: 1rem;
   --max-col: 46rem;
+  /* ルビ注釈分の上余白（有無で行高ががたつかないよう常時確保） */
+  --ruby-reserve: 0.72em;
   font-size: clamp(15px, 2.2vw + 0.4vh, 22px);
 }
 
@@ -69,15 +71,48 @@ body {
 .welcome-shell {
   grid-template-rows: auto 1fr auto;
   align-items: stretch;
+  /* 待受の案内文が窮屈に改行しないよう、レジ画面よりやや広く */
+  width: min(100%, 36rem);
 }
 
+/* レジ画面: ヘッダー／ヒーロー／キー案内を固定し、商品リストだけ伸ばしてスクロール */
+.register-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.register-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.register-bottom {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+/*
+  ルビ有無で行の高さががたつかないよう、注釈用の上余白を常に確保する。
+  （ボタン・キー案内など横並び要素向け。余白量は --ruby-reserve）
+*/
 ruby {
   ruby-position: over;
+  ruby-align: center;
 }
 
 ruby rt {
   font-size: 0.42em;
   font-weight: 700;
+  line-height: 1.05;
   color: var(--ink-soft);
 }
 
@@ -85,13 +120,15 @@ ruby rt {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: stretch;
   gap: 0.4rem;
   z-index: 5;
 }
 
 .session-btn {
   font-size: 0.82rem;
-  padding: 0.35rem 0.7rem;
+  padding: 0.4rem 0.7rem;
+  min-height: 2.55rem;
 }
 
 .session-btn.staff-btn {
@@ -162,17 +199,20 @@ ruby rt {
 }
 
 .idle-panel {
-  gap: 1.5rem;
+  gap: 1.35rem;
+  padding-inline: 0.35rem;
 }
 
 .idle-guide {
   margin: 0;
-  max-width: 18rem;
+  max-width: 32rem;
+  width: 100%;
   font-family: var(--font-display);
-  font-size: clamp(1.15rem, 4.2vw, 1.55rem);
+  font-size: clamp(1.1rem, 3.6vw, 1.45rem);
   font-weight: 700;
-  line-height: 1.55;
+  line-height: 1.85;
   color: var(--ink);
+  text-wrap: balance;
 }
 
 /* セルフレジ待受: 袋を台にセット（CSSのみの簡易イラスト＋アニメ） */
@@ -180,7 +220,7 @@ ruby rt {
   display: grid;
   gap: 0.45rem;
   justify-items: center;
-  width: min(100%, 14rem);
+  width: min(100%, 16rem);
 }
 
 .bag-set-stage {
@@ -285,6 +325,9 @@ ruby rt {
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--ink-soft);
+  line-height: 1.85;
+  max-width: 16rem;
+  text-wrap: balance;
 }
 
 @keyframes bag-set-drop {
@@ -345,20 +388,41 @@ ruby rt {
   font-size: 0.82rem;
 }
 
+.idle-start-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+}
+
 .start-btn {
-  font-size: clamp(1.55rem, 6vw, 2.1rem);
+  font-size: clamp(1.2rem, 4.4vw, 1.65rem);
   font-weight: 800;
-  padding: 1.15rem 2.8rem;
-  min-width: min(100%, 16rem);
-  min-height: 4.25rem;
-  border-radius: 0.9rem;
-  letter-spacing: 0.12em;
+  padding: 1.25rem 1.5rem;
+  width: 100%;
+  min-height: 5.6rem;
+  border-radius: 0.95rem;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  text-wrap: balance;
+  box-shadow: 0 0.35rem 0 rgba(30, 90, 60, 0.18);
+}
+
+.start-btn-bag {
+  background: #fff;
+  border-color: rgba(26, 107, 82, 0.35);
+  color: var(--accent-deep);
+}
+
+.start-btn-mybag {
   box-shadow: 0 0.35rem 0 rgba(30, 90, 60, 0.28);
 }
 
 .welcome-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: stretch;
   gap: 0.65rem;
   justify-content: center;
 }
@@ -366,6 +430,7 @@ ruby rt {
 .welcome-actions .btn {
   min-width: 7.5rem;
   padding: 0.7rem 1.2rem;
+  min-height: 3.1rem;
   font-size: 1.05rem;
 }
 
@@ -401,29 +466,42 @@ ruby rt {
 .totals {
   background: var(--panel-strong);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.85rem 1rem;
-  display: grid;
-  gap: 0.35rem;
-  box-shadow: 0 10px 30px rgba(20, 53, 44, 0.06);
+  border-radius: calc(var(--radius) - 0.15rem);
+  padding: 0.35rem 0.75rem 0.4rem;
+  box-shadow: 0 6px 18px rgba(20, 53, 44, 0.05);
 }
 
-.totals .row {
+.totals-inline {
   display: flex;
+  align-items: flex-end;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 1rem;
+  gap: 0.75rem 1.25rem;
+  flex-wrap: wrap;
+}
+
+.totals-block {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.55rem;
+  min-width: 0;
+  min-height: calc(1.35em + var(--ruby-reserve));
+}
+
+.totals-count {
+  margin-left: auto;
 }
 
 .totals .label {
   color: var(--ink-soft);
-  font-size: 0.9rem;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  padding-bottom: 0.12rem;
 }
 
 .totals .total-value {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: clamp(2rem, 8vw, 3.2rem);
+  font-size: clamp(1.35rem, 4.8vw, 1.95rem);
   line-height: 1;
   color: var(--accent-deep);
   letter-spacing: 0.02em;
@@ -432,21 +510,29 @@ ruby rt {
 .totals .count-value {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 1.25rem;
+  font-size: 1rem;
+  line-height: 1.1;
+  padding-bottom: 0.08rem;
 }
 
 .hero {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: calc(var(--radius) + 0.15rem);
-  padding: 1.1rem 1rem 1rem;
+  padding: 0.7rem 0.85rem 0.65rem;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 0.55rem;
+  gap: 0.35rem;
   min-height: 0;
   overflow: hidden;
   position: relative;
+}
+
+.register-shell > .hero {
+  /* リストが増えても直近商品カードは潰さない */
+  flex: 0 0 auto;
+  min-height: 5.5rem;
 }
 
 .hero::before {
@@ -470,31 +556,35 @@ ruby rt {
 }
 
 .hero .eyebrow {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.08em;
+  line-height: 1.85; /* ルビ分を行高で確保 */
 }
 
 .hero .product-name {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: clamp(1.7rem, 7.5vw, 2.8rem);
-  line-height: 1.15;
+  font-size: clamp(1.35rem, 5.8vw, 2.25rem);
+  line-height: 1.2;
   letter-spacing: 0.01em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+  padding-top: 0.15rem;
 }
 
 .hero .product-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
+  align-items: baseline;
+  gap: 0.35rem 0.85rem;
   color: var(--ink-soft);
-  font-size: 0.95rem;
+  font-size: 0.88rem;
+  padding-top: 0.1rem;
 }
 
 .hero .product-meta strong {
@@ -516,12 +606,20 @@ ruby rt {
 }
 
 .lines {
-  min-height: 0;
+  flex: 1 1 0;
+  min-height: 5rem;
   overflow: auto;
+  overscroll-behavior: contain;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 0.55rem 0.7rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lines .lead {
+  margin: 0.35rem 0;
+  line-height: 1.85;
 }
 
 .lines table {
@@ -534,8 +632,10 @@ ruby rt {
   text-align: left;
   color: var(--ink-soft);
   font-weight: 500;
-  padding: 0.25rem 0.2rem;
+  padding: 0.35rem 0.2rem 0.25rem;
   border-bottom: 1px solid var(--line);
+  line-height: 1.85;
+  vertical-align: bottom;
 }
 
 .lines td {
@@ -565,9 +665,22 @@ ruby rt {
 .hintbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 0.7rem;
+  align-items: flex-end;
+  gap: 0.3rem 0.55rem;
   font-size: 0.72rem;
   color: var(--ink-soft);
+}
+
+/*
+  ルビあり／なし混在でも同じ枠高にし、本文を下揃え。
+  （余白を二重に取らず min-height だけで揃える）
+*/
+.hintbar > span {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.28rem;
+  min-height: calc(1.15em + var(--ruby-reserve));
+  line-height: 1.2;
 }
 
 .hintbar kbd {
@@ -578,6 +691,9 @@ ruby rt {
   border: 1px solid var(--line);
   border-radius: 0.35rem;
   padding: 0.05rem 0.35rem;
+  line-height: 1.2;
+  /* ルビ付き本文のベースライン側に揃える */
+  margin-bottom: 0.02em;
 }
 
 .hintbar .hint-locked {
@@ -880,11 +996,15 @@ ruby rt {
   color: var(--ink);
   border-radius: 0.65rem;
   padding: 0.5rem 0.85rem;
+  /* ルビ込みでも足りる固定枠。余白の二重取りはしない */
+  min-height: 2.65rem;
+  line-height: 1.25;
   cursor: pointer;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
 }
 
 .btn.primary {
@@ -901,6 +1021,7 @@ ruby rt {
 
 .btn.tiny {
   padding: 0.3rem 0.55rem;
+  min-height: 2.1rem;
   font-size: 0.78rem;
 }
 

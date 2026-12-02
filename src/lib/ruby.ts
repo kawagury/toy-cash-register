@@ -7,6 +7,11 @@ export function rb(kanji: string, reading: string): string {
 /** よく使う語のショートカット */
 export const R = {
   kaishi: () => rb("開始", "かいし"),
+  /** 待受: レジ袋購入 */
+  rejiBukuroKounyu: () =>
+    "レジ" + rb("袋", "ふくろ") + "を" + rb("購入", "こうにゅう") + "する",
+  /** 待受: マイバッグセット済み */
+  maiBagSet: () => "マイバッグをセットしました",
   kaiin: () => rb("会員", "かいいん"),
   yomitori: () => rb("読", "よ") + "み" + rb("取", "と"),
   tenin: () => rb("店員", "てんいん"),

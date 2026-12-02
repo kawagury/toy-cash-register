@@ -95,7 +95,12 @@ export const OPERATION_SHEET_LIST: {
   key: string;
   group: OpSheetGroup;
 }[] = [
-  { label: "開始する", cmd: "START", key: "Enter", group: "flow" },
+  {
+    label: "会計開始（レジ袋／マイバッグ）",
+    cmd: "START",
+    key: "Enter",
+    group: "flow",
+  },
   { label: "会員カードあり", cmd: "MEMBER:YES", key: "Y", group: "flow" },
   { label: "会員カードなし", cmd: "MEMBER:NO", key: "N", group: "flow" },
   { label: "会計", cmd: "CHECKOUT", key: "A", group: "action" },
