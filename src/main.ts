@@ -108,11 +108,7 @@ interface AppState {
   proxyHealth: ProxyHealthUi;
 }
 
-type AdminDomSnap = {
-  panelScroll: number;
-  listScroll: number;
-  focusSelector: string | null;
-};
+type AdminScrollPos = { panel: number; list: number };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 seedDemoProducts();
@@ -139,6 +135,14 @@ const state: AppState = {
 
 /** 保護者メニューを開く直前の画面（Esc で戻る先） */
 let screenBeforeAdmin: Screen | null = null;
+/** いま DOM に出ている管理タブ（state 更新後のパッチでも旧タブを知るため） */
+let adminDomTab: AdminTab | null = null;
+/** タブごとのスクロール位置（切替後も戻せるようにする） */
+const adminScrollByTab: Record<AdminTab, AdminScrollPos> = {
+  settings: { panel: 0, list: 0 },
+  master: { panel: 0, list: 0 },
+  history: { panel: 0, list: 0 },
+};
 
 let errorTimer: number | null = null;
 let scanTimer: number | null = null;
@@ -152,44 +156,52 @@ function withSound(fn: () => void): void {
   if (state.settings.soundEnabled) fn();
 }
 
-function captureAdminDomState(): AdminDomSnap | null {
+function readAdminScroll(): AdminScrollPos {
   const panel = root.querySelector<HTMLElement>(".admin-panel");
-  if (!panel) return null;
-  const active = document.activeElement as HTMLElement | null;
-  let focusSelector: string | null = null;
-  if (active && panel.contains(active)) {
-    if (active.id) focusSelector = `#${CSS.escape(active.id)}`;
-    else if (active.dataset.adminTab) {
-      focusSelector = `[data-admin-tab="${CSS.escape(active.dataset.adminTab)}"]`;
-    } else if (active.dataset.editJan) {
-      focusSelector = `[data-edit-jan="${CSS.escape(active.dataset.editJan)}"]`;
-    } else if (active.getAttribute("name")) {
-      focusSelector = `.admin-panel [name="${CSS.escape(active.getAttribute("name")!)}"]`;
-    }
-  }
   const list = root.querySelector<HTMLElement>(".master-list, .history-list");
   return {
-    panelScroll: panel.scrollTop,
-    listScroll: list?.scrollTop ?? 0,
-    focusSelector,
+    panel: panel?.scrollTop ?? 0,
+    list: list?.scrollTop ?? 0,
   };
 }
 
-function restoreAdminDomState(snap: AdminDomSnap | null): void {
-  if (!snap) return;
+function captureAdminFocusSelector(): string | null {
   const panel = root.querySelector<HTMLElement>(".admin-panel");
-  if (panel) panel.scrollTop = snap.panelScroll;
+  if (!panel) return null;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || !panel.contains(active)) return null;
+  if (active.id) return `#${CSS.escape(active.id)}`;
+  if (active.dataset.adminTab) {
+    return `[data-admin-tab="${CSS.escape(active.dataset.adminTab)}"]`;
+  }
+  if (active.dataset.editJan) {
+    return `[data-edit-jan="${CSS.escape(active.dataset.editJan)}"]`;
+  }
+  if (active.getAttribute("name")) {
+    return `.admin-panel [name="${CSS.escape(active.getAttribute("name")!)}"]`;
+  }
+  return null;
+}
+
+function applyAdminScroll(pos: AdminScrollPos): void {
+  const panel = root.querySelector<HTMLElement>(".admin-panel");
+  if (panel) panel.scrollTop = pos.panel;
   const list = root.querySelector<HTMLElement>(".master-list, .history-list");
-  if (list) list.scrollTop = snap.listScroll;
+  if (list) list.scrollTop = pos.list;
+}
+
+function restoreAdminFocus(
+  focusSelector: string | null,
+  tabChanged: boolean,
+): void {
   requestAnimationFrame(() => {
-    if (snap.focusSelector) {
-      const el = root.querySelector<HTMLElement>(snap.focusSelector);
+    if (!tabChanged && focusSelector) {
+      const el = root.querySelector<HTMLElement>(focusSelector);
       if (el) {
         el.focus({ preventScroll: true });
         return;
       }
     }
-    // フォーカス喪失時はアクティブタブへ（スクロールジャンプ防止）
     if (isAdminScreen()) {
       root
         .querySelector<HTMLElement>(".admin-tab.active")
@@ -220,7 +232,13 @@ function tryPatchAdmin(): boolean {
   const shell = root.querySelector(".shell");
   if (!shell || !root.querySelector(".admin-panel")) return false;
 
-  const snap = captureAdminDomState();
+  const nextTab = state.screen.tab;
+  const tabChanged = adminDomTab !== null && adminDomTab !== nextTab;
+  if (adminDomTab) {
+    adminScrollByTab[adminDomTab] = readAdminScroll();
+  }
+  const focusSelector = tabChanged ? null : captureAdminFocusSelector();
+
   const brandSmall = root.querySelector(".brand small");
   if (brandSmall) brandSmall.textContent = state.statusNote;
 
@@ -229,8 +247,10 @@ function tryPatchAdmin(): boolean {
   if (overlay) overlay.outerHTML = html;
   else shell.insertAdjacentHTML("beforeend", html);
 
+  adminDomTab = nextTab;
   wireAdminUi();
-  restoreAdminDomState(snap);
+  applyAdminScroll(adminScrollByTab[nextTab]);
+  restoreAdminFocus(focusSelector, tabChanged);
   return true;
 }
 
@@ -316,6 +336,10 @@ function openAdmin(tab: AdminTab = "settings"): void {
 }
 
 function leaveAdmin(): void {
+  if (adminDomTab) {
+    adminScrollByTab[adminDomTab] = readAdminScroll();
+  }
+  adminDomTab = null;
   const prev = screenBeforeAdmin;
   screenBeforeAdmin = null;
   state.masterEditJan = null;
@@ -1300,6 +1324,12 @@ function render(): void {
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
   wireAdminUi();
+  if (state.screen.id === "admin") {
+    adminDomTab = state.screen.tab;
+    applyAdminScroll(adminScrollByTab[state.screen.tab]);
+  } else {
+    adminDomTab = null;
+  }
   focusScan();
 }
 
