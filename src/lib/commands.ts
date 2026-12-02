@@ -125,7 +125,7 @@ export const OPERATION_SHEET_LIST: {
   { label: "お預かり確定／読取完了", cmd: "CONFIRM", key: "Enter", group: "action" },
   { label: "効果音", cmd: "SOUND", key: "S", group: "action" },
   { label: "管理メニュー", cmd: "SETTINGS", key: ",", group: "action" },
-  { label: "中断（待ち受けへ）", cmd: "ABORT", key: "X", group: "action" },
+  { label: "中断（確認→待ち受けへ）", cmd: "ABORT", key: "X", group: "action" },
   { label: "店員を呼ぶ", cmd: "STAFF:CALL", key: "H", group: "action" },
   { label: "店員呼出の解除", cmd: "STAFF:ACK", key: "（管理）", group: "action" },
   { label: "0", cmd: "DIGIT:0", key: "0", group: "digit" },
