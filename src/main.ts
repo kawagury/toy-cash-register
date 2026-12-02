@@ -39,6 +39,16 @@ import {
   type AppSettings,
 } from "./lib/settings";
 import {
+  checkProxyHealth,
+  copyText,
+  DEFAULT_LOCAL_PROXY_URL,
+  PROXY_SETUP_SNIPPET,
+  PROXY_START_CMD,
+  REPO_CLONE_CMD,
+  REPO_PAGE_URL,
+  REPO_ZIP_URL,
+} from "./lib/proxyGuide";
+import {
   clearAllAppStorage,
   estimateStoredBytes,
   LOCAL_STORAGE_SOFT_LIMIT_BYTES,
@@ -77,6 +87,9 @@ interface AppState {
   statusNote: string;
   masterEditJan: string | null;
   masterMessage: string;
+  /** ローカルプロキシ案内のヘルス／コピー結果メッセージ */
+  proxyGuideMessage: string;
+  proxyGuideBusy: boolean;
 }
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -91,6 +104,8 @@ const state: AppState = {
   statusNote: "バーコードをスキャンしてね",
   masterEditJan: null,
   masterMessage: "",
+  proxyGuideMessage: "",
+  proxyGuideBusy: false,
 };
 
 let errorTimer: number | null = null;
@@ -572,6 +587,7 @@ function renderSettingsTab(): string {
   const used = estimateStoredBytes();
   const usedKb = Math.max(1, Math.round(used / 1024));
   const limitMb = Math.round(LOCAL_STORAGE_SOFT_LIMIT_BYTES / (1024 * 1024));
+  const healthTarget = st.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
   return `
     ${renderAdminTabs("settings")}
     <form class="settings-form" id="settings-form">
@@ -579,10 +595,51 @@ function renderSettingsTab(): string {
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
       <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
       <label>宅内APIのURL（Yahooプロキシ。空ならOFFのみ・キー不要）
-        <input type="url" name="api" placeholder="http://192.168.x.x:8787/" value="${escapeAttr(st.apiBaseUrl)}" />
+        <input type="url" name="api" id="settings-api-url" placeholder="${escapeAttr(DEFAULT_LOCAL_PROXY_URL)}" value="${escapeAttr(st.apiBaseUrl)}" />
       </label>
     </form>
     <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一／だめなら Open Food Facts。URL空 → Open Food Facts のみ（キー不要・主に食品名）。Client ID はアプリに入れず宅内プロキシの環境変数へ。</p>
+
+    <section class="proxy-guide" aria-labelledby="proxy-guide-title">
+      <h3 id="proxy-guide-title">ローカルプロキシ</h3>
+      <p class="lead muted">ブラウザだけでは Client ID を安全に保持して Yahoo を呼べません。同じ PC／Pi で Python プロキシを起動し、この画面から接続確認します。</p>
+      <p class="proxy-limit"><strong>できないこと:</strong> OS インストーラの自動実行や、ブラウザから Client ID を秘匿したまま Yahoo を直接呼ぶこと（ブラウザの権限外です）。ターミナルでの起動は手作業が必要です。</p>
+
+      <ol class="proxy-steps">
+        <li><strong>取得</strong>（Mac / Windows / Pi 共通）: ZIP 展開、または clone</li>
+        <li><strong>Client ID</strong>（YJDN）を環境変数か <code>local_proxy/config.local.json</code> に入れる（コミット禁止）</li>
+        <li>リポジトリルートで <code>python3 -m local_proxy</code>（既定 <code>${escapeHtml(DEFAULT_LOCAL_PROXY_URL)}</code>）</li>
+        <li>下の起動確認 → 成功したら宅内API URL を提案／保存し、外部DB補助を ON</li>
+      </ol>
+
+      <div class="admin-actions">
+        <a class="btn link" href="${escapeAttr(REPO_ZIP_URL)}" target="_blank" rel="noopener">ZIPをダウンロード</a>
+        <a class="btn link" href="${escapeAttr(REPO_PAGE_URL)}" target="_blank" rel="noopener">GitHubを開く</a>
+        <button type="button" class="btn" id="btn-copy-clone" data-copy="${escapeAttr(REPO_CLONE_CMD)}">cloneコマンドをコピー</button>
+        <button type="button" class="btn" id="btn-copy-setup" data-copy-setup>手順をコピー</button>
+      </div>
+
+      <pre class="proxy-code" id="proxy-start-snippet">${escapeHtml(PROXY_START_CMD)}</pre>
+      <div class="admin-actions">
+        <button type="button" class="btn" id="btn-copy-start" data-copy-start>起動コマンドをコピー</button>
+      </div>
+
+      <p class="lead muted">Client ID の入れ方: <code>export YAHOO_CLIENT_ID=…</code>（Win: <code>set</code> / PowerShell <code>$env:</code>）、または example をコピーした <code>config.local.json</code>。空のまま起動すると Open Food Facts のみ。</p>
+
+      <div class="proxy-health">
+        <p class="lead muted">確認先: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
+        <div class="admin-actions">
+          <button type="button" class="btn primary" id="btn-proxy-health" ${state.proxyGuideBusy ? "disabled" : ""}>${state.proxyGuideBusy ? "確認中…" : "起動確認（/health）"}</button>
+          <button type="button" class="btn" id="btn-proxy-apply-default">既定URLを保存して補助ON</button>
+        </div>
+        ${
+          state.proxyGuideMessage
+            ? `<p class="form-msg proxy-guide-msg" role="status">${escapeHtml(state.proxyGuideMessage)}</p>`
+            : ""
+        }
+      </div>
+    </section>
+
     <div class="admin-actions">
       <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作QRを印刷</a>
       <button type="button" class="btn danger" id="btn-clear-all-storage">LocalStorageを全消去</button>
@@ -910,9 +967,12 @@ function wireAdminUi(): void {
     state.settings = loadSettings();
     state.masterEditJan = null;
     state.masterMessage = "LocalStorage を消してデモ商品を入れ直しました";
+    state.proxyGuideMessage = "";
     state.statusNote = "データを消したよ";
     setScreen({ id: "admin", tab: "settings" });
   });
+
+  wireProxyGuideUi();
 
   const masterForm = root.querySelector<HTMLFormElement>("#master-form");
   if (masterForm) {
@@ -976,6 +1036,70 @@ function wireAdminUi(): void {
     clearPaymentHistory();
     state.statusNote = "履歴を消したよ";
     render();
+  });
+}
+
+function applyLocalProxySettings(url: string): void {
+  state.settings = {
+    ...state.settings,
+    enrichmentEnabled: true,
+    apiBaseUrl: url.replace(/\/?$/, "/"),
+  };
+  saveSettings(state.settings);
+}
+
+function wireProxyGuideUi(): void {
+  if (state.screen.id !== "admin" || state.screen.tab !== "settings") return;
+
+  const flashCopy = async (text: string, okMsg: string) => {
+    const ok = await copyText(text);
+    state.proxyGuideMessage = ok ? okMsg : "コピーできませんでした（手動で選択してください）";
+    render();
+  };
+
+  root.querySelector("#btn-copy-setup")?.addEventListener("click", () => {
+    void flashCopy(PROXY_SETUP_SNIPPET, "手順テキストをコピーしました");
+  });
+
+  root.querySelector("#btn-copy-start")?.addEventListener("click", () => {
+    void flashCopy(PROXY_START_CMD, "起動コマンドをコピーしました");
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const text = btn.dataset.copy ?? "";
+      void flashCopy(text, "コピーしました");
+    });
+  });
+
+  root.querySelector("#btn-proxy-apply-default")?.addEventListener("click", () => {
+    applyLocalProxySettings(DEFAULT_LOCAL_PROXY_URL);
+    state.proxyGuideMessage = `宅内API URL を ${DEFAULT_LOCAL_PROXY_URL} に保存し、外部DB補助を ON にしました（起動確認は別ボタン）`;
+    state.statusNote = "プロキシURLを保存したよ";
+    render();
+  });
+
+  root.querySelector("#btn-proxy-health")?.addEventListener("click", () => {
+    void (async () => {
+      state.proxyGuideBusy = true;
+      state.proxyGuideMessage = "起動確認中…";
+      render();
+      const result = await checkProxyHealth(state.settings.apiBaseUrl);
+      state.proxyGuideBusy = false;
+      if (result.ok) {
+        applyLocalProxySettings(result.checkedUrl);
+        const yahooNote = result.yahoo
+          ? "Yahoo Client ID 認識済み"
+          : "Yahoo 未設定（Open Food Facts のみ）";
+        state.proxyGuideMessage = `接続OK（${result.checkedUrl}）。${yahooNote}。宅内API URL を保存し、外部DB補助を ON にしました。`;
+        state.statusNote = "プロキシに接続できたよ";
+        withSound(playSuccess);
+      } else {
+        state.proxyGuideMessage = `接続できません（${result.checkedUrl}）: ${result.error ?? "不明"}。ターミナルで python3 -m local_proxy を起動してから再試行してください。`;
+        withSound(playError);
+      }
+      render();
+    })();
   });
 }
 
