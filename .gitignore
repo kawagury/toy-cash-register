@@ -7,3 +7,8 @@ dist/
 !.env.example
 .vite/
 coverage/
+__pycache__/
+*.py[cod]
+# ローカルプロキシの秘密設定（Client ID 等）
+local_proxy/config.local.json
+**/config.local.json
