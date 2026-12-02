@@ -75,6 +75,23 @@ body {
   width: min(100%, 36rem);
 }
 
+.session-chrome.is-empty {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  /* グリッド行は残しつつ視覚的な占有を抑える */
+  overflow: hidden;
+}
+
+/* ありがとう等: パネル自体を 1fr 行いっぱいに伸ばし内容を中央へ */
+.viewport-center-panel {
+  height: 100%;
+  min-height: 100%;
+  justify-content: center;
+  align-items: center;
+}
+
 /* レジ画面: ヘッダー／ヒーロー／キー案内を固定し、商品リストだけ伸ばしてスクロール */
 .register-shell {
   display: flex;
@@ -970,6 +987,12 @@ ruby.rb rp {
   animation: fade-in 160ms ease-out;
 }
 
+/* 決済・読み取り中など: パネルを viewport 中央に */
+.overlay.overlay-center {
+  align-items: center;
+  justify-content: center;
+}
+
 /* 管理メニュー内の再描画では入場アニメを止めてちらつきを抑える */
 .overlay.is-settled,
 .overlay.is-settled .panel {
@@ -1013,7 +1036,8 @@ ruby.rb rp {
 
 .choices {
   display: grid;
-  gap: 0.6rem;
+  gap: 0.75rem;
+  width: 100%;
 }
 
 .choice {
@@ -1027,10 +1051,71 @@ ruby.rb rp {
   gap: 0.35rem;
 }
 
+/* 決済以降の選択肢: タッチ不要でも大きなボタン見た目（キー／スキャンで選択） */
+button.choice.choice-btn {
+  width: 100%;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: calc(4.6rem + var(--ruby-reserve));
+  padding: calc(1rem + var(--ruby-reserve)) 1.15rem 1.05rem;
+  border-width: 3px;
+  border-color: rgba(26, 107, 82, 0.35);
+  background: linear-gradient(180deg, #ffffff 0%, #f3faf6 100%);
+  box-shadow: 0 0.35rem 0 rgba(15, 68, 53, 0.1);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    border-color 120ms ease;
+}
+
+button.choice.choice-btn:hover,
+button.choice.choice-btn:focus-visible {
+  border-color: var(--accent);
+  outline: 3px solid rgba(240, 194, 75, 0.55);
+  outline-offset: 2px;
+  transform: translateY(-1px);
+  box-shadow: 0 0.45rem 0 rgba(15, 68, 53, 0.12);
+}
+
+button.choice.choice-btn-primary {
+  border-color: rgba(26, 107, 82, 0.55);
+  background: linear-gradient(180deg, #eef8f2 0%, #d8efe4 100%);
+}
+
+.panel-center {
+  align-self: center;
+  width: min(100%, 28rem);
+  max-height: min(100%, 92dvh);
+  text-align: center;
+  align-items: center;
+}
+
+.panel-center .choices {
+  text-align: left;
+}
+
+.panel-center .lead,
+.panel-center .big,
+.panel-center h2 {
+  text-align: center;
+}
+
+.cashless-process-panel {
+  min-height: min(18rem, 70dvh);
+  justify-content: center;
+}
+
 .choice strong {
   font-family: var(--font-display);
   font-size: 1.15rem;
   line-height: 1.35;
+}
+
+button.choice.choice-btn strong {
+  font-size: clamp(1.2rem, 4.2vw, 1.45rem);
 }
 
 .choice span {

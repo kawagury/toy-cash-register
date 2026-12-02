@@ -36,8 +36,11 @@ import {
   type PaymentRecord,
 } from "./lib/history";
 import {
+  BAG_PRODUCT_JAN,
+  DEFAULT_BAG_PRICE_YEN,
   idleGuideText,
   loadSettings,
+  normalizeBagPriceYen,
   saveSettings,
   type AppSettings,
 } from "./lib/settings";
@@ -82,12 +85,12 @@ type Screen =
       /** 会計開始時の合計（清算後も表示用に保持） */
       total: number;
     }
-  /** キャッシュレス: カメラ読取／スマホ画面読取の選択（内部 mode は cpm/mpm） */
+  /** キャッシュレス方式選択（内部 mode は互換のため cpm/mpm） */
   | { id: "cashless-select" }
   /**
-   * キャッシュレス実行
-   * - cpm: ready=カメラで客のコード待ち（スキャナ読取）
-   * - mpm: ready=スマホ画面のコード表示→「読み取りました」
+   * キャッシュレス実行（コマンド互換のため mode 名は旧称）
+   * - cpm: ready=客のスマホ画面コードをスキャナで読む（UI: スマホ画面を読み取り）
+   * - mpm: ready=画面にコード表示→客のカメラで読む（UI: カメラで読み取り）
    */
   | {
       id: "cashless";
@@ -503,8 +506,8 @@ function renderSessionChrome(): string {
   const staff = canShowStaffCallButton()
     ? `<button type="button" class="btn session-btn staff-btn" id="btn-staff-call">${R.tenin()}を${R.yobu()}</button>`
     : "";
-  if (!abort && !staff) return "";
-  return `<div class="session-chrome" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
+  // 空でもプレースホルダを出し、welcome-shell の grid 行数を崩さない（中央配置のため）
+  return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
 }
 
 function wireSessionChrome(): void {
@@ -526,12 +529,37 @@ function wireSessionChrome(): void {
   });
 }
 
-function startSession(): void {
+/** レジ袋ライン用の固定商品（マスタ非依存） */
+function makeBagProduct(priceYen: number): Product {
+  return {
+    jan: BAG_PRODUCT_JAN,
+    name: "レジ袋",
+    price: normalizeBagPriceYen(priceYen),
+    price_source: "manual",
+    provisional: false,
+    source: "manual",
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/**
+ * 会計セッション開始。
+ * withBag=true（「レジ袋を購入する」）のときだけ袋代金を先にカートへ入れる。
+ * Enter / TCR:CMD:START / マイバッグは袋なし。
+ */
+function startSession(opts?: { withBag?: boolean }): void {
   staffAssistUnlocked = false;
   state.cart = clearCart();
   state.lastProduct = null;
   state.memberId = null;
-  state.statusNote = "ポイントカードの有無を確認してください";
+  if (opts?.withBag) {
+    const bag = makeBagProduct(state.settings.bagPriceYen);
+    state.cart = addProduct(state.cart, bag);
+    state.lastProduct = bag;
+    state.statusNote = `レジ袋（${formatYen(bag.price)}）を追加しました。ポイントカードの有無を確認してください`;
+  } else {
+    state.statusNote = "ポイントカードの有無を確認してください";
+  }
   setScreen({ id: "member-ask" });
 }
 
@@ -911,9 +939,10 @@ function dispatchCommand(cmd: AppCommand): void {
   }
 }
 
+/** 客のスマホ画面コードをスキャナで読む（UI: スマホ画面を読み取り / PAY:CPM） */
 function startCpmPay(): void {
   checkoutEpoch += 1;
-  state.statusNote = "お客の支払いコードをカメラで読み取ってください";
+  state.statusNote = "お客のスマホ画面の支払いコードをスキャナで読み取ってください";
   setScreen({
     id: "cashless",
     mode: "cpm",
@@ -922,6 +951,7 @@ function startCpmPay(): void {
   });
 }
 
+/** 画面にコードを出して客のカメラで読む（UI: カメラで読み取り / PAY:MPM） */
 async function startMpmPay(): Promise<void> {
   checkoutEpoch += 1;
   const payload = `TCR:PAY:DEMO:${Date.now()}`;
@@ -931,7 +961,7 @@ async function startMpmPay(): Promise<void> {
     width: 512,
     color: { dark: "#0f4435", light: "#ffffff" },
   });
-  state.statusNote = "スマホ画面のコードをお客に読み取ってもらってください";
+  state.statusNote = "画面のコードをお客のカメラで読み取ってもらってください";
   setScreen({
     id: "cashless",
     mode: "mpm",
@@ -940,7 +970,7 @@ async function startMpmPay(): Promise<void> {
   });
 }
 
-/** カメラ読取: スキャナで客のコードを読んだ／スマホ画面: 「読み取りました」 */
+/** CPM: スキャナで客コード読取済／MPM: 「読み取りました」 */
 function beginCashlessProcessing(): void {
   if (state.screen.id !== "cashless" || state.screen.phase !== "ready") return;
   const mode = state.screen.mode;
@@ -970,8 +1000,8 @@ function beginCashlessProcessing(): void {
     state.memberId = null;
     state.statusNote =
       mode === "cpm"
-        ? "カメラ読み取りの支払いが完了しました"
-        : "スマホ画面読み取りの支払いが完了しました";
+        ? "スマホ画面読み取りの支払いが完了しました"
+        : "カメラ読み取りの支払いが完了しました";
     setScreen({
       id: "cashless",
       mode,
@@ -1052,7 +1082,7 @@ function onScanLine(text: string): void {
     return;
   }
 
-  // カメラ読取: 客の支払いコード（任意バーコード）を読んで決済待ちへ
+  // スマホ画面読み取り(CPM): 客の支払いコード（任意バーコード）を読んで決済待ちへ
   if (
     state.screen.id === "cashless" &&
     state.screen.mode === "cpm" &&
@@ -1362,6 +1392,10 @@ function renderSettingsTab(): string {
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
       <label class="check"><input type="checkbox" name="selfcheckout" ${st.selfCheckoutMode ? "checked" : ""}/> セルフレジモード</label>
       <p class="lead muted settings-hint">ON: 待受で袋／マイバッグ案内＋イラスト。OFF: 通常レジ（短い案内）。どちらも「レジ袋を購入する」「マイバッグをセットしました」の2ボタンで開始。</p>
+      <label>レジ袋の単価（円）
+        <input type="number" name="bagprice" min="0" max="999" step="1" value="${escapeAttr(String(st.bagPriceYen))}" />
+      </label>
+      <p class="lead muted settings-hint">「レジ袋を購入する」を選んだときだけ、この金額を先にカートへ追加します（既定 ${DEFAULT_BAG_PRICE_YEN}円）。「マイバッグをセットしました」や Enter／START では追加しません。</p>
       <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
       <label>宅内APIのURL（Yahooプロキシ。空ならキー不要の ISBN／OFF）
         <input type="url" name="api" id="settings-api-url" placeholder="${escapeAttr(DEFAULT_LOCAL_PROXY_URL)}" value="${escapeAttr(st.apiBaseUrl)}" />
@@ -1585,7 +1619,7 @@ function renderWelcome(): void {
         <p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>
       </div>`;
   } else if (s.id === "thanks") {
-    body = `<div class="welcome-panel thanks-panel">
+    body = `<div class="welcome-panel thanks-panel viewport-center-panel">
         <div class="thanks-burst" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
@@ -1626,12 +1660,14 @@ function renderWelcome(): void {
 }
 
 function wireWelcomeUi(): void {
-  const start = () => {
+  root.querySelector("#btn-start-bag")?.addEventListener("click", () => {
     void unlockAudio();
-    dispatchCommand("START");
-  };
-  root.querySelector("#btn-start-bag")?.addEventListener("click", start);
-  root.querySelector("#btn-start-mybag")?.addEventListener("click", start);
+    startSession({ withBag: true });
+  });
+  root.querySelector("#btn-start-mybag")?.addEventListener("click", () => {
+    void unlockAudio();
+    startSession({ withBag: false });
+  });
   root.querySelector("#btn-member-yes")?.addEventListener("click", () => {
     void unlockAudio();
     dispatchCommand("MEMBER:YES");
@@ -1660,41 +1696,43 @@ function renderOverlay(): string {
 
   if (s.id === "pay-select") {
     const { total } = cartTotals(state.cart);
-    return `<div class="overlay"><div class="panel">
+    return `<div class="overlay overlay-center"><div class="panel panel-center">
       <h2>お${R.kaikei()}</h2>
       <p class="big">${formatYen(total)}</p>
       <p class="lead">お${R.shiharai()}${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
-        <div class="choice"><strong>${R.genkin()}</strong><span>キー <kbd>M</kbd> / 操作QR</span></div>
-        <div class="choice"><strong>キャッシュレス</strong><span>キー <kbd>Q</kbd> / 操作QR</span></div>
+        <button type="button" class="choice choice-btn" id="btn-pay-cash">
+          <strong>${R.genkin()}</strong>
+          <span>キー <kbd>M</kbd> · 操作QR</span>
+        </button>
+        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-qr">
+          <strong>キャッシュレス</strong>
+          <span>キー <kbd>Q</kbd> · 操作QR</span>
+        </button>
       </div>
-      <p class="lead">Esc で${R.modoru()}</p>
+      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで選択）</p>
     </div></div>`;
   }
 
   if (s.id === "cashless-select") {
     const { total } = cartTotals(state.cart);
-    return `<div class="overlay"><div class="panel">
+    return `<div class="overlay overlay-center"><div class="panel panel-center">
       <h2>キャッシュレス</h2>
       <p class="big">${formatYen(total)}</p>
       <p class="lead">${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
-        <div class="choice">
-          <strong>${R.cameraYomitori()}</strong>
-          <span>${R.kyaku()}のスマホコードをスキャナで${R.yomitori()}る</span>
-          <span>キー <kbd>1</kbd> · <code>TCR:CMD:PAY:CPM</code></span>
-        </div>
-        <div class="choice">
+        <button type="button" class="choice choice-btn" id="btn-pay-cpm">
           <strong>${R.sumahoGamenYomitori()}</strong>
-          <span>${R.gamen()}にコードを${R.hyoji()}→「${R.yomitori()}りました」</span>
+          <span>${R.kyaku()}のスマホ${R.gamen()}コードをスキャナで${R.yomitori()}る</span>
+          <span>キー <kbd>1</kbd> · <code>TCR:CMD:PAY:CPM</code></span>
+        </button>
+        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-mpm">
+          <strong>${R.cameraYomitori()}</strong>
+          <span>${R.gamen()}にコードを${R.hyoji()}→お客のカメラで${R.yomitori()}る</span>
           <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
-        </div>
+        </button>
       </div>
-      <div class="welcome-actions">
-        <button type="button" class="btn primary" id="btn-pay-cpm">${R.cameraYomitori()}</button>
-        <button type="button" class="btn primary" id="btn-pay-mpm">${R.sumahoGamenYomitori()}</button>
-      </div>
-      <p class="lead">Esc で${R.modoru()}</p>
+      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで選択）</p>
     </div></div>`;
   }
 
@@ -1718,10 +1756,11 @@ function renderOverlay(): string {
 
   if (s.id === "cashless") {
     if (s.mode === "cpm") {
+      // UI: スマホ画面を読み取り（スキャナで客のコード）
       if (s.phase === "ready") {
-        return `<div class="overlay"><div class="panel">
-          <h2>${R.cameraYomitori()}</h2>
-          <p class="lead">${R.kyaku()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
+        return `<div class="overlay overlay-center"><div class="panel panel-center">
+          <h2>${R.sumahoGamenYomitori()}</h2>
+          <p class="lead">${R.kyaku()}のスマホ${R.gamen()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
           <p class="big muted">${R.scanMachi()}</p>
           <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
           <p class="lead">Esc で${R.modoru()}</p>
@@ -1731,22 +1770,22 @@ function renderOverlay(): string {
         s.phase === "processing"
           ? `${R.kessai()}${rb("待", "ま")}ち…`
           : R.kanryou();
-      return `<div class="overlay"><div class="panel">
-        <h2>${R.cameraYomitori()}</h2>
+      return `<div class="overlay overlay-center"><div class="panel panel-center cashless-process-panel">
+        <h2>${R.sumahoGamenYomitori()}</h2>
         <div class="qr-caption">${phaseLabel}</div>
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
         <p class="status-msg">※${rb("実際", "じっさい")}の${R.kessai()}は${rb("行", "おこな")}いません（デモ）</p>
       </div></div>`;
     }
-    // スマホ画面を読み取り（旧 MPM）
+    // UI: カメラで読み取り（画面コードを客が読む / 旧 MPM）
     const phaseLabel =
       s.phase === "ready"
-        ? `このコードをお${R.kyaku()}に${R.yomitori()}ってもらう`
+        ? `このコードをお${R.kyaku()}のカメラで${R.yomitori()}ってもらう`
         : s.phase === "processing"
           ? `${R.kessai()}${rb("待", "ま")}ち…`
           : R.kanryou();
-    return `<div class="overlay"><div class="panel">
-      <h2>${R.sumahoGamenYomitori()}</h2>
+    return `<div class="overlay overlay-center"><div class="panel panel-center">
+      <h2>${R.cameraYomitori()}</h2>
       <div class="qr-wrap">
         ${
           s.qrDataUrl
@@ -1905,6 +1944,14 @@ function wireAbortConfirmUi(): void {
 }
 
 function wireCashlessUi(): void {
+  root.querySelector("#btn-pay-cash")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("PAY:CASH");
+  });
+  root.querySelector("#btn-pay-qr")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("PAY:QR");
+  });
   root.querySelector("#btn-pay-cpm")?.addEventListener("click", () => {
     void unlockAudio();
     dispatchCommand("PAY:CPM");
@@ -1967,6 +2014,7 @@ function wireAdminUi(): void {
         selfCheckoutMode: fd.get("selfcheckout") === "on",
         enrichmentEnabled: fd.get("enrich") === "on",
         apiBaseUrl: String(fd.get("api") ?? "").trim(),
+        bagPriceYen: normalizeBagPriceYen(fd.get("bagprice")),
       };
       saveSettings(state.settings);
     };
