@@ -7,6 +7,8 @@ export type ProductSource =
   | "manual"
   | "openfoodfacts"
   | "yahoo"
+  | "openlibrary"
+  | "googlebooks"
   | "provisional"
   | "demo";
 
