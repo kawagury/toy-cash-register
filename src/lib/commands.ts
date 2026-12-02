@@ -109,13 +109,15 @@ export const OPERATION_SHEET_LIST: {
   { label: "現金", cmd: "PAY:CASH", key: "M", group: "action" },
   { label: "キャッシュレス", cmd: "PAY:QR", key: "Q", group: "action" },
   {
-    label: "カメラで読み取り（旧CPM）",
+    // 表示: 客のスマホ画面をスキャナで読む（内部 CPM / キー1）
+    label: "スマホ画面を読み取り（旧CPM）",
     cmd: "PAY:CPM",
     key: "1",
     group: "action",
   },
   {
-    label: "スマホ画面を読み取り（旧MPM）",
+    // 表示: 画面コードを客のカメラで読む（内部 MPM / キー2）
+    label: "カメラで読み取り（旧MPM）",
     cmd: "PAY:MPM",
     key: "2",
     group: "action",
