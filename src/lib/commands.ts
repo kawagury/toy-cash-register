@@ -23,10 +23,15 @@ export type AppCommand =
   | "CLEAR"
   | "PAY:CASH"
   | "PAY:QR"
+  | "PAY:CPM"
+  | "PAY:MPM"
   | "CONFIRM"
   | "SETTINGS"
   | "SOUND"
   | "BACKSPACE"
+  | "ABORT"
+  | "STAFF:CALL"
+  | "STAFF:ACK"
   | `DIGIT:${DigitChar}`;
 
 const BASE_COMMANDS = [
@@ -38,10 +43,15 @@ const BASE_COMMANDS = [
   "CLEAR",
   "PAY:CASH",
   "PAY:QR",
+  "PAY:CPM",
+  "PAY:MPM",
   "CONFIRM",
   "SETTINGS",
   "SOUND",
   "BACKSPACE",
+  "ABORT",
+  "STAFF:CALL",
+  "STAFF:ACK",
 ] as const;
 
 const COMMAND_SET = new Set<string>([
@@ -93,9 +103,14 @@ export const OPERATION_SHEET_LIST: {
   { label: "全クリア", cmd: "CLEAR", key: "C", group: "action" },
   { label: "現金", cmd: "PAY:CASH", key: "M", group: "action" },
   { label: "キャッシュレス", cmd: "PAY:QR", key: "Q", group: "action" },
-  { label: "お預かり確定", cmd: "CONFIRM", key: "Enter", group: "action" },
+  { label: "CPM（客のコードを読む）", cmd: "PAY:CPM", key: "1", group: "action" },
+  { label: "MPM（画面のコード）", cmd: "PAY:MPM", key: "2", group: "action" },
+  { label: "お預かり確定／読取完了", cmd: "CONFIRM", key: "Enter", group: "action" },
   { label: "効果音", cmd: "SOUND", key: "S", group: "action" },
-  { label: "保護者メニュー", cmd: "SETTINGS", key: ",", group: "action" },
+  { label: "管理メニュー", cmd: "SETTINGS", key: ",", group: "action" },
+  { label: "中断（待ち受けへ）", cmd: "ABORT", key: "X", group: "action" },
+  { label: "店員を呼ぶ", cmd: "STAFF:CALL", key: "H", group: "action" },
+  { label: "店員呼出の解除", cmd: "STAFF:ACK", key: "（管理）", group: "action" },
   { label: "0", cmd: "DIGIT:0", key: "0", group: "digit" },
   { label: "1", cmd: "DIGIT:1", key: "1", group: "digit" },
   { label: "2", cmd: "DIGIT:2", key: "2", group: "digit" },
