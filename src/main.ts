@@ -1561,8 +1561,8 @@ function renderWelcome(): void {
         ${bagAnim}
         ${guideBlock}
         <div class="idle-start-actions">
-          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag">${R.rejiBukuroKounyu()}</button>
-          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag">${R.maiBagSet()}</button>
+          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
+          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
         </div>
         <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code>（どちらも開始）</p>
       </div>`;
