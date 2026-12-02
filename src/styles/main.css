@@ -1010,29 +1010,29 @@ ruby.rb rp {
   font-size: 1rem;
 }
 
-/* 独自ハイライト枠（DOM フォーカスとは独立・スキャナ入力を奪わない） */
-[data-nav].nav-highlight {
-  outline: 0.22rem solid var(--focus);
-  outline-offset: 0.18rem;
+/* 独自ハイライト枠（DOM フォーカスとは独立・スキャナ入力を奪わない）
+   outline は panel の overflow で切れやすいので inset ring を主にする */
+.nav-highlight {
+  outline: none;
   box-shadow:
-    0 0 0 0.35rem rgba(240, 194, 75, 0.28),
+    inset 0 0 0 0.2rem var(--focus),
+    0 0 0 0.28rem rgba(240, 194, 75, 0.4),
     0 0.35rem 0.9rem rgba(15, 68, 53, 0.18);
   position: relative;
   z-index: 2;
 }
 
-[data-nav].nav-highlight.nav-activate {
-  outline-color: #fff3b0;
+.nav-highlight.nav-activate {
   box-shadow:
-    0 0 0 0.45rem rgba(255, 243, 176, 0.55),
+    inset 0 0 0 0.22rem #fff3b0,
+    0 0 0 0.4rem rgba(255, 243, 176, 0.55),
     0 0.2rem 0.55rem rgba(15, 68, 53, 0.25);
   transform: scale(1.02);
   transition: transform 120ms ease-out, box-shadow 120ms ease-out;
 }
 
-button.choice.nav-highlight,
-button.start-btn.nav-highlight {
-  outline-offset: 0.28rem;
+label.check.nav-highlight {
+  border-radius: 0.35rem;
 }
 
 .api-attribution {
