@@ -1178,7 +1178,6 @@ function renderLines(): string {
     return `<p class="lead">カートは${R.kuhuu()}です。バーコードをスキャンしてください。</p>`;
   }
   const rows = state.cart.lines
-    .slice(0, 8)
     .map((l) => {
       const sub = l.unitPrice * l.qty;
       return `<tr>
@@ -1310,7 +1309,7 @@ function renderSettingsTab(): string {
       <label class="check"><input type="checkbox" name="sound" ${st.soundEnabled ? "checked" : ""}/> 効果音</label>
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
       <label class="check"><input type="checkbox" name="selfcheckout" ${st.selfCheckoutMode ? "checked" : ""}/> セルフレジモード</label>
-      <p class="lead muted settings-hint">ON: 待受で「袋を台にセットして…」案内。OFF: 通常レジ（短い「開始ボタンを押してください」）。開始ボタンはどちらも大きめ。</p>
+      <p class="lead muted settings-hint">ON: 待受で袋／マイバッグ案内＋イラスト。OFF: 通常レジ（短い案内）。どちらも「レジ袋を購入する」「マイバッグをセットしました」の2ボタンで開始。</p>
       <label class="check"><input type="checkbox" name="enrich" ${st.enrichmentEnabled ? "checked" : ""}/> 外部DB補助</label>
       <label>宅内APIのURL（Yahooプロキシ。空ならキー不要の ISBN／OFF）
         <input type="url" name="api" id="settings-api-url" placeholder="${escapeAttr(DEFAULT_LOCAL_PROXY_URL)}" value="${escapeAttr(st.apiBaseUrl)}" />
@@ -1501,15 +1500,18 @@ function renderWelcome(): void {
             </div>
             <div class="bag-set-arrow"></div>
           </div>
-          <p class="bag-set-caption">${R.fukuro()}を${R.dai()}にセット</p>
+          <p class="bag-set-caption">${R.fukuro()}またはマイバッグを${R.dai()}にセット</p>
         </div>`
       : "";
     body = `<div class="welcome-panel idle-panel">
         <p class="brand-mark">ToyCashRegister</p>
         ${bagAnim}
         ${guideBlock}
-        <button type="button" class="btn primary start-btn" id="btn-start">${R.kaishi()}</button>
-        <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code></p>
+        <div class="idle-start-actions">
+          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag">${R.rejiBukuroKounyu()}</button>
+          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag">${R.maiBagSet()}</button>
+        </div>
+        <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code>（どちらも開始）</p>
       </div>`;
   } else if (s.id === "member-ask") {
     body = `<div class="welcome-panel">
@@ -1558,10 +1560,12 @@ function renderWelcome(): void {
 }
 
 function wireWelcomeUi(): void {
-  root.querySelector("#btn-start")?.addEventListener("click", () => {
+  const start = () => {
     void unlockAudio();
     dispatchCommand("START");
-  });
+  };
+  root.querySelector("#btn-start-bag")?.addEventListener("click", start);
+  root.querySelector("#btn-start-mybag")?.addEventListener("click", start);
   root.querySelector("#btn-member-yes")?.addEventListener("click", () => {
     void unlockAudio();
     dispatchCommand("MEMBER:YES");
@@ -1737,22 +1741,26 @@ function render(): void {
     : `<span class="hint-locked"><kbd>Esc</kbd>／<kbd>C</kbd> ${R.tenin()}のみ</span>`;
 
   root.innerHTML = `
-    <div class="shell">
-      ${renderSessionChrome()}
-      <div class="brand">
-        <span>ToyCashRegister</span>
-        <small>${escapeHtml(state.statusNote)}</small>
-      </div>
-      <section class="totals ${flashClass}">
-        <div class="row">
-          <span class="label">${R.goukei()}</span>
-          <span class="total-value">${formatYen(total)}</span>
+    <div class="shell register-shell">
+      <header class="register-top">
+        ${renderSessionChrome()}
+        <div class="brand">
+          <span>ToyCashRegister</span>
+          <small>${escapeHtml(state.statusNote)}</small>
         </div>
-        <div class="row">
-          <span class="label">${R.tensuu()}</span>
-          <span class="count-value">${itemCount}${R.ten()}</span>
-        </div>
-      </section>
+        <section class="totals ${flashClass}" aria-label="合計と点数">
+          <div class="totals-inline">
+            <div class="totals-block">
+              <span class="label">${R.goukei()}</span>
+              <span class="total-value">${formatYen(total)}</span>
+            </div>
+            <div class="totals-block totals-count">
+              <span class="label">${R.tensuu()}</span>
+              <span class="count-value">${itemCount}${R.ten()}</span>
+            </div>
+          </div>
+        </section>
+      </header>
       <section class="hero ${flashClass}">
         <div class="eyebrow">${R.chokuzen()}の${R.shouhin()}</div>
         <div class="product-name">${product ? escapeHtml(product.name) : R.scanMachi()}</div>
@@ -1771,19 +1779,21 @@ function render(): void {
             : ""
         }
       </section>
-      <section class="lines">${renderLines()}</section>
-      <div class="hintbar">
-        <span><kbd>A</kbd> ${R.kaikei()}</span>
-        ${cartEditHints}
-        <span><kbd>X</kbd> ${R.chudan()}</span>
-        ${staffHint}
-        <span><kbd>S</kbd> 音</span>
-        <span><kbd>,</kbd> 設定</span>
+      <section class="lines" aria-label="商品リスト">${renderLines()}</section>
+      <div class="register-bottom">
+        <div class="hintbar">
+          <span><kbd>A</kbd> ${R.kaikei()}</span>
+          ${cartEditHints}
+          <span><kbd>X</kbd> ${R.chudan()}</span>
+          ${staffHint}
+          <span><kbd>S</kbd> 音</span>
+          <span><kbd>,</kbd> 設定</span>
+        </div>
+        <footer class="app-footer">
+          ${renderAttribution()}
+          <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
+        </footer>
       </div>
-      <footer class="app-footer">
-        ${renderAttribution()}
-        <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
-      </footer>
       <input class="scan-input" id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" />
       ${renderOverlay()}
     </div>
@@ -1800,6 +1810,11 @@ function render(): void {
     applyAdminScroll(adminScrollByTab[state.screen.tab]);
   } else {
     adminDomTab = null;
+  }
+  // 新しい行は先頭（unshift）なので、再描画後はリスト先頭を見せる
+  const linesEl = root.querySelector<HTMLElement>(".lines");
+  if (linesEl && state.cart.lines.length > 0) {
+    linesEl.scrollTop = 0;
   }
   focusScan();
 }

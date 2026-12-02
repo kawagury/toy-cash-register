@@ -255,7 +255,7 @@
 
       /** commands.ts の OPERATION_SHEET_LIST と同期すること（labelHtml は子供向けふりがな） */
       const items = [
-        [`${rb("開始", "かいし")}する`, "TCR:CMD:START", "Enter", "flow", "開始する"],
+        [`${rb("会計", "かいけい")}${rb("開始", "かいし")}（レジ${rb("袋", "ふくろ")}／マイバッグ）`, "TCR:CMD:START", "Enter", "flow", "会計開始（レジ袋／マイバッグ）"],
         [`${rb("会員", "かいいん")}カードあり`, "TCR:CMD:MEMBER:YES", "Y", "flow", "会員カードあり"],
         [`${rb("会員", "かいいん")}カードなし`, "TCR:CMD:MEMBER:NO", "N", "flow", "会員カードなし"],
         [rb("会計", "かいけい"), "TCR:CMD:CHECKOUT", "A", "action", "会計"],
