@@ -70,6 +70,19 @@ import {
   unlockAudio,
 } from "./lib/audio";
 import { R, rb } from "./lib/ruby";
+import {
+  openPadWindow,
+  subscribePadKeys,
+  type PadKey,
+} from "./lib/padChannel";
+import {
+  applyNavHighlightClass,
+  clearNavHighlight,
+  collectNavTargets,
+  flashNavActivate,
+  moveNavIndex,
+  padKeyToDir,
+} from "./lib/navHighlight";
 
 type AdminTab = "settings" | "master" | "history";
 
@@ -180,6 +193,12 @@ let ignoreUndoUntil = 0;
  * 商品取消・カートクリアを許可する
  */
 let staffAssistUnlocked = false;
+/** パッド別ウィンドウ参照 */
+let padWindowRef: Window | null = null;
+/** 独自ハイライト枠の現在位置（DOM フォーカスとは独立） */
+let navIndex = 0;
+/** 画面遷移検知用。変わったらハイライトを先頭へ */
+let navScreenKey = "";
 
 function withSound(fn: () => void): void {
   if (state.settings.soundEnabled) fn();
@@ -278,8 +297,10 @@ function tryPatchAdmin(): boolean {
 
   adminDomTab = nextTab;
   wireAdminUi();
+  wirePadOpenUi();
   applyAdminScroll(adminScrollByTab[nextTab]);
   restoreAdminFocus(focusSelector, tabChanged);
+  syncNavHighlight();
   return true;
 }
 
@@ -308,6 +329,104 @@ function focusScan(): void {
   requestAnimationFrame(() => {
     hiddenInput?.focus({ preventScroll: true });
   });
+}
+
+/** ハイライトリセット判定用の画面キー */
+function screenNavKey(): string {
+  const s = state.screen;
+  if (s.id === "cashless") return `cashless:${s.mode}:${s.phase}`;
+  if (s.id === "cash") return `cash:${s.change === null ? "tender" : "change"}`;
+  if (s.id === "admin") return `admin:${s.tab}`;
+  if (s.id === "error") return `error`;
+  if (s.id === "confirm-abort") return `confirm-abort`;
+  if (s.id === "staff-call") return `staff-call`;
+  return s.id;
+}
+
+function syncNavHighlight(resetIfScreenChanged = true): void {
+  const key = screenNavKey();
+  if (resetIfScreenChanged && key !== navScreenKey) {
+    navScreenKey = key;
+    navIndex = 0;
+  } else {
+    navScreenKey = key;
+  }
+  const targets = collectNavTargets(root);
+  if (targets.length === 0) {
+    navIndex = 0;
+    clearNavHighlight(root);
+    return;
+  }
+  if (navIndex >= targets.length) navIndex = 0;
+  applyNavHighlightClass(targets, navIndex);
+}
+
+function moveHighlight(dir: ReturnType<typeof padKeyToDir>): void {
+  const targets = collectNavTargets(root);
+  if (targets.length === 0) return;
+  navIndex = moveNavIndex(targets, navIndex, dir);
+  applyNavHighlightClass(targets, navIndex);
+  focusScan();
+}
+
+/** ハイライト中の操作を実行。対象が無ければ false */
+function activateHighlighted(): boolean {
+  const targets = collectNavTargets(root);
+  if (targets.length === 0) return false;
+  if (navIndex >= targets.length) navIndex = 0;
+  const el = targets[navIndex]!;
+  flashNavActivate(el);
+  // click はフォーカスを移すことがあるため、直後にスキャナへ戻す
+  el.click();
+  focusScan();
+  return true;
+}
+
+function handleEnterAction(): void {
+  if (activateHighlighted()) return;
+  if (
+    state.screen.id === "idle" ||
+    state.screen.id === "thanks" ||
+    state.screen.id === "cash" ||
+    state.screen.id === "confirm-clear" ||
+    state.screen.id === "confirm-abort" ||
+    state.screen.id === "staff-call" ||
+    (state.screen.id === "cashless" &&
+      state.screen.mode === "mpm" &&
+      state.screen.phase === "ready")
+  ) {
+    dispatchCommand("CONFIRM");
+  }
+}
+
+function handlePadKey(key: PadKey): void {
+  void unlockAudio();
+  if (key === "Escape") {
+    dispatchCommand("UNDO");
+    return;
+  }
+  if (key === "Enter") {
+    handleEnterAction();
+    return;
+  }
+  moveHighlight(padKeyToDir(key));
+}
+
+function openControlPad(): void {
+  void unlockAudio();
+  const win = openPadWindow(padWindowRef);
+  padWindowRef = win;
+  if (!win) {
+    state.statusNote = "パッドウィンドウを開けませんでした（ポップアップ許可を確認）";
+    render();
+    return;
+  }
+  state.statusNote = "操作パッドを開きました";
+  // 管理画面のステータスだけ更新したい場合もあるが、簡易に render
+  if (state.screen.id === "admin") {
+    state.proxyGuideMessage = "操作パッドを別ウィンドウで開きました（小型液晶向け）";
+  }
+  render();
 }
 
 function goRegister(): void {
@@ -501,6 +620,7 @@ function canShowStaffCallButton(): boolean {
 }
 
 function renderSessionChrome(): string {
+  // 中断／店員呼出はナビ先頭に載せない（誤 Enter 防止）。キー／操作コード／タップで操作。
   const abort = canShowAbortButton()
     ? `<button type="button" class="btn session-btn" id="btn-abort">${R.chudan()}</button>`
     : "";
@@ -509,6 +629,11 @@ function renderSessionChrome(): string {
     : "";
   // 空でもプレースホルダを出し、welcome-shell の grid 行数を崩さない（中央配置のため）
   return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
+}
+
+/** フッター用（ナビ対象外・保護者向け起動） */
+function renderPadOpenControl(): string {
+  return `<button type="button" class="pad-open-btn" id="btn-open-pad" title="Pi横の小型液晶向けパッド">パッドを${rb("開", "ひら")}く</button>`;
 }
 
 function wireSessionChrome(): void {
@@ -527,6 +652,14 @@ function wireSessionChrome(): void {
   root.querySelector("#btn-staff-idle")?.addEventListener("click", () => {
     void unlockAudio();
     dispatchCommand("ABORT");
+  });
+}
+
+function wirePadOpenUi(): void {
+  root.querySelectorAll("#btn-open-pad").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openControlPad();
+    });
   });
 }
 
@@ -1129,6 +1262,19 @@ function onKeyDown(e: KeyboardEvent): void {
 
   void unlockAudio();
 
+  // 方向キーはブラウザ標準フォーカス移動ではなく独自ハイライト枠へ
+  if (
+    e.key === "ArrowUp" ||
+    e.key === "ArrowDown" ||
+    e.key === "ArrowLeft" ||
+    e.key === "ArrowRight"
+  ) {
+    e.preventDefault();
+    if (e.repeat) return;
+    handlePadKey(e.key);
+    return;
+  }
+
   if (e.key === "Escape") {
     e.preventDefault();
     // OS のキーリピートで「戻る」直後に取消が走らないようにする
@@ -1138,21 +1284,9 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 
   if (e.key === "Enter") {
-    // スキャン確定は input の keydown / change で処理
-    if (
-      state.screen.id === "idle" ||
-      state.screen.id === "thanks" ||
-      state.screen.id === "cash" ||
-      state.screen.id === "confirm-clear" ||
-      state.screen.id === "confirm-abort" ||
-      state.screen.id === "staff-call" ||
-      (state.screen.id === "cashless" &&
-        state.screen.mode === "mpm" &&
-        state.screen.phase === "ready")
-    ) {
-      e.preventDefault();
-      dispatchCommand("CONFIRM");
-    }
+    // スキャナバッファ確定は scan-input 側（stopPropagation）で処理
+    e.preventDefault();
+    handleEnterAction();
     return;
   }
 
@@ -1307,7 +1441,7 @@ function renderAdminTabs(active: AdminTab): string {
     ${tabs
       .map(
         (t) =>
-          `<button type="button" class="admin-tab ${t.id === active ? "active" : ""}" data-admin-tab="${t.id}">${t.label}</button>`,
+          `<button type="button" class="admin-tab ${t.id === active ? "active" : ""}" data-admin-tab="${t.id}" data-nav="admin-tab-${t.id}">${t.label}</button>`,
       )
       .join("")}
   </div>`;
@@ -1440,8 +1574,16 @@ function renderSettingsTab(): string {
       </div>
     </section>
 
+    <section class="pad-guide" aria-labelledby="pad-guide-title">
+      <h3 id="pad-guide-title">操作パッド（小型液晶）</h3>
+      <p class="lead muted">Pi 本体横の小型タッチ液晶向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。スキャナ入力のフォーカスは本体に残します。</p>
+      <div class="admin-actions">
+        <button type="button" class="btn primary" id="btn-open-pad" data-nav="open-pad">パッドを開く</button>
+      </div>
+    </section>
+
     <div class="admin-actions">
-      <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener">操作コードを印刷（QR／バーコード）</a>
+      <a class="btn link" href="${escapeAttr(opQrHref())}" target="_blank" rel="noopener" data-nav="op-qr">操作コードを印刷（QR／バーコード）</a>
       <button type="button" class="btn danger" id="btn-clear-all-storage">端末の保存データを全消去</button>
     </div>
     <p class="lead muted">保存量の目安: 約 ${usedKb} KB（IndexedDB・上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
@@ -1600,8 +1742,8 @@ function renderWelcome(): void {
         ${bagAnim}
         ${guideBlock}
         <div class="idle-start-actions">
-          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
-          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
+          <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag" data-nav="start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
+          <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag" data-nav="start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
         </div>
         <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · ${R.sousa()}コード <code>TCR:CMD:START</code>（どちらも${R.kaishi()}）</p>
       </div>`;
@@ -1609,8 +1751,8 @@ function renderWelcome(): void {
     body = `<div class="welcome-panel">
         <h1>${R.pointCard()}はお${rb("持", "も")}ちですか？</h1>
         <div class="welcome-actions">
-          <button type="button" class="btn primary" id="btn-member-yes">はい</button>
-          <button type="button" class="btn" id="btn-member-no">いいえ</button>
+          <button type="button" class="btn primary" id="btn-member-yes" data-nav="member-yes">はい</button>
+          <button type="button" class="btn" id="btn-member-no" data-nav="member-no">いいえ</button>
         </div>
         <p class="lead muted">キー <kbd>Y</kbd> / <kbd>N</kbd> · ${R.sousa()}コード可</p>
       </div>`;
@@ -1619,7 +1761,7 @@ function renderWelcome(): void {
         <h1>${R.pointCard()}をスキャン</h1>
         <p class="lead">カードのバーコードを${R.yomitori()}ってください</p>
         <div class="welcome-actions">
-          <button type="button" class="btn" id="btn-member-skip">${R.torikeshi()}（スキップ）</button>
+          <button type="button" class="btn" id="btn-member-skip" data-nav="member-skip">${R.torikeshi()}（スキップ）</button>
         </div>
         <p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>
       </div>`;
@@ -1640,8 +1782,8 @@ function renderWelcome(): void {
         <h1>${R.tenin()}を${R.yobidashi()}しています</h1>
         <p class="lead">${R.sukoshi()}${R.matsu()}ください。${R.tenin()}が${R.kaijoSuru()}。</p>
         <div class="welcome-actions staff-dismiss-actions">
-          <button type="button" class="btn primary" id="btn-staff-ack">${R.kaijoShiteModoru()}</button>
-          <button type="button" class="btn" id="btn-staff-idle">${R.machiuke()}へ</button>
+          <button type="button" class="btn primary" id="btn-staff-ack" data-nav="staff-ack">${R.kaijoShiteModoru()}</button>
+          <button type="button" class="btn" id="btn-staff-idle" data-nav="staff-idle">${R.machiuke()}へ</button>
         </div>
         <p class="lead muted">${R.kanri()}キー <kbd>,</kbd> · ${R.sousa()}コード <code>TCR:CMD:STAFF:ACK</code>（${R.kaijo()}${R.ato()}に${R.torikeshi()}・クリア${R.ka()}）</p>
       </div>`;
@@ -1654,6 +1796,7 @@ function renderWelcome(): void {
       ${chrome}
       ${body}
       <footer class="app-footer">
+        ${renderPadOpenControl()}
         <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
       </footer>
       <input class="scan-input" id="scan-input" autocomplete="off" autocapitalize="off" spellcheck="false" />
@@ -1663,6 +1806,8 @@ function renderWelcome(): void {
   wireScanInput();
   wireWelcomeUi();
   wireSessionChrome();
+  wirePadOpenUi();
+  syncNavHighlight();
   focusScan();
 }
 
@@ -1708,11 +1853,11 @@ function renderOverlay(): string {
       <p class="big">${formatYen(total)}</p>
       <p class="lead">お${R.shiharai()}${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
-        <button type="button" class="choice choice-btn" id="btn-pay-cash">
+        <button type="button" class="choice choice-btn" id="btn-pay-cash" data-nav="pay-cash">
           <strong>${R.genkin()}</strong>
           <span>キー <kbd>M</kbd> · ${R.sousa()}QR</span>
         </button>
-        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-qr">
+        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-qr" data-nav="pay-qr">
           <strong>キャッシュレス</strong>
           <span>キー <kbd>Q</kbd> · ${R.sousa()}QR</span>
         </button>
@@ -1728,12 +1873,12 @@ function renderOverlay(): string {
       <p class="big">${formatYen(total)}</p>
       <p class="lead">${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
-        <button type="button" class="choice choice-btn" id="btn-pay-cpm">
+        <button type="button" class="choice choice-btn" id="btn-pay-cpm" data-nav="pay-cpm">
           <strong>${R.sumahoGamenYomitori()}</strong>
           <span>${R.kyaku()}のスマホ${R.gamen()}コードをスキャナで${R.yomitori()}る</span>
           <span>キー <kbd>1</kbd> · <code>TCR:CMD:PAY:CPM</code></span>
         </button>
-        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-mpm">
+        <button type="button" class="choice choice-btn choice-btn-primary" id="btn-pay-mpm" data-nav="pay-mpm">
           <strong>${R.cameraYomitori()}</strong>
           <span>${R.gamen()}にコードを${R.hyoji()}→お${R.kyaku()}のカメラで${R.yomitori()}る</span>
           <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
@@ -1803,7 +1948,7 @@ function renderOverlay(): string {
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
         ${
           s.phase === "ready"
-            ? `<button type="button" class="btn primary" id="btn-mpm-read">${R.yomitori()}りました</button>
+            ? `<button type="button" class="btn primary" id="btn-mpm-read" data-nav="mpm-read">${R.yomitori()}りました</button>
                <p class="lead muted">Enter / <code>TCR:CMD:CONFIRM</code></p>`
             : ""
         }
@@ -1824,8 +1969,8 @@ function renderOverlay(): string {
       <h2>${R.kaikei()}を${R.chudan()}しますか？</h2>
       <p class="lead">カートの${R.naiyou()}は${R.kieru()}。Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.machiuke()}へ。Esc でキャンセル。</p>
       <div class="welcome-actions">
-        <button type="button" class="btn danger" id="btn-abort-confirm">${R.chudan()}する</button>
-        <button type="button" class="btn" id="btn-abort-cancel">キャンセル</button>
+        <button type="button" class="btn danger" id="btn-abort-confirm" data-nav="abort-confirm">${R.chudan()}する</button>
+        <button type="button" class="btn" id="btn-abort-cancel" data-nav="abort-cancel">キャンセル</button>
       </div>
     </div></div>`;
   }
@@ -1910,6 +2055,7 @@ function render(): void {
         </div>
         <footer class="app-footer">
           ${renderAttribution()}
+          ${renderPadOpenControl()}
           <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
         </footer>
       </div>
@@ -1921,6 +2067,7 @@ function render(): void {
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
   wireSessionChrome();
+  wirePadOpenUi();
   wireAbortConfirmUi();
   wireCashlessUi();
   wireAdminUi();
@@ -1935,6 +2082,7 @@ function render(): void {
   if (linesEl && state.cart.lines.length > 0) {
     linesEl.scrollTop = 0;
   }
+  syncNavHighlight();
   focusScan();
 }
 
@@ -1983,9 +2131,15 @@ function wireScanInput(): void {
   hiddenInput.onkeydown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
+      e.stopPropagation();
       const v = hiddenInput?.value ?? "";
       if (hiddenInput) hiddenInput.value = "";
-      onScanLine(v);
+      if (v.trim()) {
+        onScanLine(v);
+        return;
+      }
+      // 空 Enter: ハイライト決定（なければ画面の CONFIRM）
+      handleEnterAction();
     }
   };
   // Enter なし機種向けの自動確定は誤爆しやすいので行わない。
@@ -2234,6 +2388,10 @@ async function boot(): Promise<void> {
       return;
     }
     focusScan();
+  });
+
+  subscribePadKeys((key) => {
+    handlePadKey(key);
   });
 
   render();
