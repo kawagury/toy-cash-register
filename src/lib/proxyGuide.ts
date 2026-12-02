@@ -24,7 +24,7 @@ export YAHOO_CLIENT_ID=あなたのClientID
 # 3) リポジトリルートで起動
 cd toy-cash-register   # 展開先に合わせて変更
 python3 -m local_proxy
-# 4) ブラウザの保護者メニューで「起動確認」→ 成功なら URL 保存＆外部DB補助 ON
+# 4) ブラウザの管理メニューで「起動確認」→ 成功なら URL 保存＆外部DB補助 ON
 # 既定: ${DEFAULT_LOCAL_PROXY_URL}
 `;
 

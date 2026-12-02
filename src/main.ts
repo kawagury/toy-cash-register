@@ -59,10 +59,12 @@ import {
 import {
   playCheckout,
   playError,
+  playStaffCall,
   playSuccess,
   speak,
   unlockAudio,
 } from "./lib/audio";
+import { R } from "./lib/ruby";
 
 type AdminTab = "settings" | "master" | "history";
 
@@ -80,9 +82,23 @@ type Screen =
       /** 会計開始時の合計（清算後も表示用に保持） */
       total: number;
     }
-  | { id: "qr"; phase: "show" | "processing" | "done"; qrDataUrl: string }
+  /** キャッシュレス: CPM/MPM 選択 */
+  | { id: "cashless-select" }
+  /**
+   * キャッシュレス実行
+   * - cpm: ready=客のコード待ち（スキャナ読取）
+   * - mpm: ready=画面にコード表示→「読み取りました」
+   */
+  | {
+      id: "cashless";
+      mode: "cpm" | "mpm";
+      phase: "ready" | "processing" | "done";
+      qrDataUrl: string | null;
+    }
   | { id: "admin"; tab: AdminTab }
-  | { id: "confirm-clear" };
+  | { id: "confirm-clear" }
+  | { id: "confirm-abort"; resume: Screen }
+  | { id: "staff-call"; resume: Screen };
 
 /** ローカルプロキシ /health の画面表示用 */
 type ProxyHealthUi = {
@@ -134,7 +150,7 @@ const state: AppState = {
   },
 };
 
-/** 保護者メニューを開く直前の画面（Esc で戻る先） */
+/** 管理メニューを開く直前の画面（Esc で戻る先） */
 let screenBeforeAdmin: Screen | null = null;
 /** いま DOM に出ている管理タブ（state 更新後のパッチでも旧タブを知るため） */
 let adminDomTab: AdminTab | null = null;
@@ -147,11 +163,17 @@ const adminScrollByTab: Record<AdminTab, AdminScrollPos> = {
 
 let errorTimer: number | null = null;
 let scanTimer: number | null = null;
+let staffCallTimer: number | null = null;
 let hiddenInput: HTMLInputElement | null = null;
 /** 会計完了後の遅延リセットを無効化するための世代番号 */
 let checkoutEpoch = 0;
 /** エラー閉じ直後の Esc キーリピートで取消しないための猶予 */
 let ignoreUndoUntil = 0;
+/**
+ * セルフレジ時: 店員が STAFF:ACK / 管理キーのあとだけ
+ * 商品取消・カートクリアを許可する
+ */
+let staffAssistUnlocked = false;
 
 function withSound(fn: () => void): void {
   if (state.settings.soundEnabled) fn();
@@ -222,7 +244,7 @@ function buildAdminOverlayHtml(settled: boolean): string {
         : renderSettingsTab();
   const settledClass = settled ? " is-settled" : "";
   return `<div class="overlay${settledClass}"><div class="panel admin-panel">
-      <h2>保護者メニュー</h2>
+      <h2>管理メニュー</h2>
       ${body}
     </div></div>`;
 }
@@ -290,8 +312,52 @@ function goRegister(): void {
   focusScan();
 }
 
+function stopStaffCallLoop(): void {
+  if (staffCallTimer != null) {
+    window.clearInterval(staffCallTimer);
+    staffCallTimer = null;
+  }
+}
+
+function startStaffCallLoop(): void {
+  stopStaffCallLoop();
+  withSound(playStaffCall);
+  staffCallTimer = window.setInterval(() => {
+    if (state.screen.id !== "staff-call") {
+      stopStaffCallLoop();
+      return;
+    }
+    withSound(playStaffCall);
+  }, 2600);
+}
+
+function unlockStaffAssist(note?: string): void {
+  staffAssistUnlocked = true;
+  if (note) state.statusNote = note;
+}
+
+/** 通常モード、またはセルフレジで店員解除済みならカート編集可 */
+function canEditCartItems(): boolean {
+  if (!state.settings.selfCheckoutMode) return true;
+  return staffAssistUnlocked;
+}
+
+function denyCustomerCartEdit(actionLabel: string): void {
+  state.statusNote = `${actionLabel}は店員を呼んでください（セルフレジ）`;
+  withSound(playError);
+  render();
+}
+
 function goIdle(): void {
   checkoutEpoch += 1;
+  stopStaffCallLoop();
+  staffAssistUnlocked = false;
+  if (errorTimer) {
+    window.clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  screenBeforeAdmin = null;
+  adminDomTab = null;
   state.cart = clearCart();
   state.lastProduct = null;
   state.memberId = null;
@@ -304,7 +370,124 @@ function goIdle(): void {
   focusScan();
 }
 
+function cartNeedsAbortConfirm(): boolean {
+  return state.cart.lines.length > 0;
+}
+
+/** 待ち受けへ戻る。カートに商品があれば確認ダイアログ。 */
+function requestAbort(): void {
+  const screen = state.screen;
+  if (screen.id === "idle") return;
+  if (screen.id === "confirm-abort") {
+    goIdle();
+    return;
+  }
+  if (screen.id === "staff-call") {
+    // 店員操作: 呼出解除して待ち受けへ
+    stopStaffCallLoop();
+    goIdle();
+    return;
+  }
+  if (cartNeedsAbortConfirm()) {
+    state.statusNote = "会計を中断しますか？";
+    setScreen({ id: "confirm-abort", resume: screen });
+    return;
+  }
+  if (screen.id === "admin") {
+    if (adminDomTab) adminScrollByTab[adminDomTab] = readAdminScroll();
+  }
+  goIdle();
+}
+
+function cancelAbortConfirm(): void {
+  if (state.screen.id !== "confirm-abort") return;
+  const resume = state.screen.resume;
+  state.statusNote =
+    resume.id === "register"
+      ? "商品をスキャンしてください"
+      : state.statusNote;
+  state.screen = resume;
+  render();
+  focusScan();
+}
+
+function callStaff(): void {
+  if (!state.settings.selfCheckoutMode) return;
+  if (state.screen.id === "staff-call") return;
+  if (state.screen.id === "admin") return;
+  // 進行中の会計タイマーを止める（呼出中に勝手に完了しない）
+  checkoutEpoch += 1;
+  if (errorTimer) {
+    window.clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  const resume =
+    state.screen.id === "confirm-abort" || state.screen.id === "confirm-clear"
+      ? state.screen
+      : state.screen;
+  state.statusNote = "店員を呼び出しています";
+  state.screen = { id: "staff-call", resume };
+  startStaffCallLoop();
+  render();
+  focusScan();
+}
+
+function acknowledgeStaffCall(): void {
+  unlockStaffAssist("店員が対応しました（取消・クリア可）");
+  if (state.screen.id !== "staff-call") {
+    render();
+    return;
+  }
+  stopStaffCallLoop();
+  const resume = state.screen.resume;
+  state.screen = resume;
+  render();
+  focusScan();
+}
+
+function canShowAbortButton(): boolean {
+  const id = state.screen.id;
+  return id !== "idle" && id !== "staff-call";
+}
+
+function canShowStaffCallButton(): boolean {
+  if (!state.settings.selfCheckoutMode) return false;
+  const id = state.screen.id;
+  return id !== "staff-call" && id !== "admin";
+}
+
+function renderSessionChrome(): string {
+  const abort = canShowAbortButton()
+    ? `<button type="button" class="btn session-btn" id="btn-abort">${R.chudan()}</button>`
+    : "";
+  const staff = canShowStaffCallButton()
+    ? `<button type="button" class="btn session-btn staff-btn" id="btn-staff-call">${R.tenin()}を${R.yobu()}</button>`
+    : "";
+  if (!abort && !staff) return "";
+  return `<div class="session-chrome" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
+}
+
+function wireSessionChrome(): void {
+  root.querySelector("#btn-abort")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("ABORT");
+  });
+  root.querySelector("#btn-staff-call")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("STAFF:CALL");
+  });
+  root.querySelector("#btn-staff-ack")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("STAFF:ACK");
+  });
+  root.querySelector("#btn-staff-idle")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("ABORT");
+  });
+}
+
 function startSession(): void {
+  staffAssistUnlocked = false;
   state.cart = clearCart();
   state.lastProduct = null;
   state.memberId = null;
@@ -439,6 +622,17 @@ function dispatchCommand(cmd: AppCommand): void {
   const screen = state.screen;
 
   if (isDigitCommand(cmd)) {
+    if (screen.id === "cashless-select") {
+      const d = digitFromCommand(cmd);
+      if (d === "1") {
+        startCpmPay();
+        return;
+      }
+      if (d === "2") {
+        void startMpmPay();
+        return;
+      }
+    }
     appendCashDigits(digitFromCommand(cmd));
     return;
   }
@@ -464,6 +658,7 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CHECKOUT": {
+      if (screen.id === "staff-call" || screen.id === "confirm-abort") return;
       if (screen.id === "error") {
         dismissError();
       }
@@ -478,6 +673,16 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "UNDO": {
+      // 店員呼出中は Esc では解除しない（店員操作が必要）
+      if (screen.id === "staff-call") {
+        state.statusNote = "店員が管理キーまたは操作コードで解除します";
+        render();
+        return;
+      }
+      if (screen.id === "confirm-abort") {
+        cancelAbortConfirm();
+        return;
+      }
       // エラー表示中の Esc は「戻る」のみ（カート取消しない）
       if (screen.id === "error") {
         dismissError();
@@ -508,10 +713,14 @@ function dispatchCommand(cmd: AppCommand): void {
         leaveAdmin();
         return;
       }
+      if (screen.id === "cashless-select") {
+        setScreen({ id: "pay-select" });
+        return;
+      }
       if (
         screen.id === "pay-select" ||
         screen.id === "cash" ||
-        screen.id === "qr"
+        screen.id === "cashless"
       ) {
         checkoutEpoch += 1; // 進行中の会計タイマーを無効化
         goRegister();
@@ -523,6 +732,10 @@ function dispatchCommand(cmd: AppCommand): void {
           goIdle();
           return;
         }
+        if (!canEditCartItems()) {
+          denyCustomerCartEdit("商品の取消");
+          return;
+        }
         state.cart = undoLast(state.cart);
         state.statusNote = "1点取り消しました";
         render();
@@ -531,7 +744,13 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CLEAR": {
+      if (screen.id === "staff-call" || screen.id === "confirm-abort") return;
       if (screen.id === "confirm-clear") {
+        if (!canEditCartItems()) {
+          denyCustomerCartEdit("カートのクリア");
+          goRegister();
+          return;
+        }
         state.cart = clearCart();
         state.lastProduct = null;
         state.statusNote = "カートをクリアしました";
@@ -540,6 +759,10 @@ function dispatchCommand(cmd: AppCommand): void {
       }
       if (screen.id === "register") {
         if (state.cart.lines.length === 0) return;
+        if (!canEditCartItems()) {
+          denyCustomerCartEdit("カートのクリア");
+          return;
+        }
         setScreen({ id: "confirm-clear" });
       }
       return;
@@ -557,7 +780,20 @@ function dispatchCommand(cmd: AppCommand): void {
     }
     case "PAY:QR": {
       if (screen.id === "pay-select") {
-        void startQrPay();
+        state.statusNote = "キャッシュレスの方式を選んでください";
+        setScreen({ id: "cashless-select" });
+      }
+      return;
+    }
+    case "PAY:CPM": {
+      if (screen.id === "pay-select" || screen.id === "cashless-select") {
+        startCpmPay();
+      }
+      return;
+    }
+    case "PAY:MPM": {
+      if (screen.id === "pay-select" || screen.id === "cashless-select") {
+        void startMpmPay();
       }
       return;
     }
@@ -566,15 +802,53 @@ function dispatchCommand(cmd: AppCommand): void {
         startSession();
       } else if (screen.id === "cash") {
         confirmCash();
+      } else if (
+        screen.id === "cashless" &&
+        screen.mode === "mpm" &&
+        screen.phase === "ready"
+      ) {
+        beginCashlessProcessing();
       } else if (screen.id === "confirm-clear") {
+        if (!canEditCartItems()) {
+          denyCustomerCartEdit("カートのクリア");
+          goRegister();
+          return;
+        }
         state.cart = clearCart();
         state.lastProduct = null;
         state.statusNote = "カートをクリアしました";
         goRegister();
+      } else if (screen.id === "confirm-abort") {
+        goIdle();
+      } else if (screen.id === "staff-call") {
+        acknowledgeStaffCall();
       }
       return;
     }
+    case "ABORT": {
+      requestAbort();
+      return;
+    }
+    case "STAFF:CALL": {
+      callStaff();
+      return;
+    }
+    case "STAFF:ACK": {
+      acknowledgeStaffCall();
+      return;
+    }
     case "SETTINGS": {
+      // 管理キーはセルフレジでも店員アシスト解除になる
+      if (state.settings.selfCheckoutMode) {
+        unlockStaffAssist();
+      }
+      if (screen.id === "staff-call") {
+        stopStaffCallLoop();
+        screenBeforeAdmin = screen.resume;
+        state.statusNote = "店員が対応しました（取消・クリア可）";
+        setScreen({ id: "admin", tab: "settings" });
+        return;
+      }
       openAdmin("settings");
       return;
     }
@@ -591,10 +865,19 @@ function dispatchCommand(cmd: AppCommand): void {
   }
 }
 
-async function startQrPay(): Promise<void> {
-  const epoch = ++checkoutEpoch;
-  const totals = cartTotals(state.cart);
-  const cartSnapshot = state.cart.lines.map((l) => ({ ...l }));
+function startCpmPay(): void {
+  checkoutEpoch += 1;
+  state.statusNote = "お客の支払いコードをスキャンしてください";
+  setScreen({
+    id: "cashless",
+    mode: "cpm",
+    phase: "ready",
+    qrDataUrl: null,
+  });
+}
+
+async function startMpmPay(): Promise<void> {
+  checkoutEpoch += 1;
   const payload = `TCR:PAY:DEMO:${Date.now()}`;
   const qrDataUrl = await QRCode.toDataURL(payload, {
     errorCorrectionLevel: "M",
@@ -602,31 +885,58 @@ async function startQrPay(): Promise<void> {
     width: 512,
     color: { dark: "#0f4435", light: "#ffffff" },
   });
-  setScreen({ id: "qr", phase: "show", qrDataUrl });
-  // 見せてから 1〜2 秒の処理演出
+  state.statusNote = "画面のコードをお客に読み取ってもらってください";
+  setScreen({
+    id: "cashless",
+    mode: "mpm",
+    phase: "ready",
+    qrDataUrl,
+  });
+}
+
+/** CPM: スキャナで客のコードを読んだ／MPM: 「読み取りました」 */
+function beginCashlessProcessing(): void {
+  if (state.screen.id !== "cashless" || state.screen.phase !== "ready") return;
+  const mode = state.screen.mode;
+  const qrDataUrl = state.screen.qrDataUrl;
+  const epoch = ++checkoutEpoch;
+  const totals = cartTotals(state.cart);
+  const cartSnapshot = state.cart.lines.map((l) => ({ ...l }));
+  withSound(playSuccess);
+  state.statusNote = "決済処理中…";
+  setScreen({
+    id: "cashless",
+    mode,
+    phase: "processing",
+    qrDataUrl,
+  });
   window.setTimeout(() => {
-    if (epoch !== checkoutEpoch || state.screen.id !== "qr") return;
-    setScreen({ id: "qr", phase: "processing", qrDataUrl });
+    if (epoch !== checkoutEpoch || state.screen.id !== "cashless") return;
+    withSound(playCheckout);
+    recordPayment({
+      method: "cashless",
+      total: totals.total,
+      itemCount: totals.itemCount,
+      lines: cartSnapshot,
+    });
+    state.cart = clearCart();
+    state.lastProduct = null;
+    state.memberId = null;
+    state.statusNote =
+      mode === "cpm"
+        ? "CPM支払いが完了しました"
+        : "MPM支払いが完了しました";
+    setScreen({
+      id: "cashless",
+      mode,
+      phase: "done",
+      qrDataUrl,
+    });
     window.setTimeout(() => {
-      if (epoch !== checkoutEpoch || state.screen.id !== "qr") return;
-      withSound(playCheckout);
-      recordPayment({
-        method: "cashless",
-        total: totals.total,
-        itemCount: totals.itemCount,
-        lines: cartSnapshot,
-      });
-      state.cart = clearCart();
-      state.lastProduct = null;
-      state.memberId = null;
-      state.statusNote = "キャッシュレス支払いが完了しました";
-      setScreen({ id: "qr", phase: "done", qrDataUrl });
-      window.setTimeout(() => {
-        if (epoch !== checkoutEpoch) return;
-        if (state.screen.id === "qr") goIdle();
-      }, 1600);
-    }, 1500);
-  }, 700);
+      if (epoch !== checkoutEpoch) return;
+      if (state.screen.id === "cashless") goIdle();
+    }, 1600);
+  }, 1500);
 }
 
 function confirmCash(): void {
@@ -691,6 +1001,16 @@ function onScanLine(text: string): void {
     return;
   }
 
+  // CPM: 客の支払いコード（任意バーコード）を読んで決済待ちへ
+  if (
+    state.screen.id === "cashless" &&
+    state.screen.mode === "cpm" &&
+    state.screen.phase === "ready"
+  ) {
+    beginCashlessProcessing();
+    return;
+  }
+
   // 現金画面: スキャナからの数字列もお預かりに反映（HID）
   if (
     state.screen.id === "cash" &&
@@ -740,7 +1060,12 @@ function onKeyDown(e: KeyboardEvent): void {
     if (
       state.screen.id === "idle" ||
       state.screen.id === "cash" ||
-      state.screen.id === "confirm-clear"
+      state.screen.id === "confirm-clear" ||
+      state.screen.id === "confirm-abort" ||
+      state.screen.id === "staff-call" ||
+      (state.screen.id === "cashless" &&
+        state.screen.mode === "mpm" &&
+        state.screen.phase === "ready")
     ) {
       e.preventDefault();
       dispatchCommand("CONFIRM");
@@ -791,6 +1116,19 @@ function onKeyDown(e: KeyboardEvent): void {
     }
   }
 
+  if (state.screen.id === "cashless-select") {
+    if (key === "1") {
+      e.preventDefault();
+      dispatchCommand("PAY:CPM");
+      return;
+    }
+    if (key === "2") {
+      e.preventDefault();
+      dispatchCommand("PAY:MPM");
+      return;
+    }
+  }
+
   if (key === "A") {
     e.preventDefault();
     dispatchCommand("CHECKOUT");
@@ -816,8 +1154,18 @@ function onKeyDown(e: KeyboardEvent): void {
     dispatchCommand("SOUND");
     return;
   }
+  if (key === "X") {
+    e.preventDefault();
+    dispatchCommand("ABORT");
+    return;
+  }
+  if (key === "H") {
+    e.preventDefault();
+    dispatchCommand("STAFF:CALL");
+    return;
+  }
   if (key === "," || key === ".") {
-    // 保護者: カンマで設定
+    // 管理メニュー: カンマで開く
     if (e.shiftKey || key === ",") {
       e.preventDefault();
       dispatchCommand("SETTINGS");
@@ -827,7 +1175,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
 function renderLines(): string {
   if (state.cart.lines.length === 0) {
-    return `<p class="lead">カートは空です。バーコードをスキャンしてください。</p>`;
+    return `<p class="lead">カートは${R.kuhuu()}です。バーコードをスキャンしてください。</p>`;
   }
   const rows = state.cart.lines
     .slice(0, 8)
@@ -842,7 +1190,7 @@ function renderLines(): string {
     })
     .join("");
   return `<table>
-    <thead><tr><th>商品</th><th>点</th><th>単価</th><th>小計</th></tr></thead>
+    <thead><tr><th>${R.shouhin()}</th><th>${R.ten()}</th><th>${R.tanika()}</th><th>${R.shoukei()}</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
@@ -1127,7 +1475,12 @@ function renderHistoryItem(p: PaymentRecord): string {
 
 function isWelcomeScreen(): boolean {
   const id = state.screen.id;
-  return id === "idle" || id === "member-ask" || id === "member-scan";
+  return (
+    id === "idle" ||
+    id === "member-ask" ||
+    id === "member-scan" ||
+    id === "staff-call"
+  );
 }
 
 function renderWelcome(): void {
@@ -1138,15 +1491,29 @@ function renderWelcome(): void {
     const guideBlock = guide.panelHtml
       ? `<p class="idle-guide">${guide.panelHtml}</p>`
       : "";
+    const bagAnim = state.settings.selfCheckoutMode
+      ? `<div class="bag-set-anim" aria-hidden="true">
+          <div class="bag-set-stage">
+            <div class="bag-set-platform"></div>
+            <div class="bag-set-bag">
+              <span class="bag-set-handle"></span>
+              <span class="bag-set-body"></span>
+            </div>
+            <div class="bag-set-arrow"></div>
+          </div>
+          <p class="bag-set-caption">${R.fukuro()}を${R.dai()}にセット</p>
+        </div>`
+      : "";
     body = `<div class="welcome-panel idle-panel">
         <p class="brand-mark">ToyCashRegister</p>
+        ${bagAnim}
         ${guideBlock}
-        <button type="button" class="btn primary start-btn" id="btn-start">開始</button>
+        <button type="button" class="btn primary start-btn" id="btn-start">${R.kaishi()}</button>
         <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · 操作コード <code>TCR:CMD:START</code></p>
       </div>`;
   } else if (s.id === "member-ask") {
     body = `<div class="welcome-panel">
-        <h1>会員カードはお持ちですか？</h1>
+        <h1>${R.kaiin()}カードはお持ちですか？</h1>
         <div class="welcome-actions">
           <button type="button" class="btn primary" id="btn-member-yes">はい</button>
           <button type="button" class="btn" id="btn-member-no">いいえ</button>
@@ -1155,14 +1522,27 @@ function renderWelcome(): void {
       </div>`;
   } else if (s.id === "member-scan") {
     body = `<div class="welcome-panel">
-        <h1>会員カードをスキャン</h1>
-        <p class="lead">カードのバーコードを読み取ってください</p>
-        <p class="lead muted">Esc で戻る</p>
+        <h1>${R.kaiin()}カードをスキャン</h1>
+        <p class="lead">カードのバーコードを${R.yomitori()}ってください</p>
+        <p class="lead muted">Esc で${R.modoru()}</p>
+      </div>`;
+  } else if (s.id === "staff-call") {
+    body = `<div class="welcome-panel staff-call-panel">
+        <p class="brand-mark">${R.tenin()}${R.yobidashi()}中</p>
+        <p class="staff-call-pulse" aria-hidden="true"></p>
+        <h1>${R.tenin()}を${R.yobidashi()}しています</h1>
+        <p class="lead">${R.sukoshi()}${R.matsu()}ください。${R.tenin()}が${R.kaijoSuru()}。</p>
+        <div class="welcome-actions staff-dismiss-actions">
+          <button type="button" class="btn primary" id="btn-staff-ack">${R.kaijo()}して${R.modoru()}</button>
+          <button type="button" class="btn" id="btn-staff-idle">${R.machiuke()}へ</button>
+        </div>
+        <p class="lead muted">管理キー <kbd>,</kbd> · 操作コード <code>TCR:CMD:STAFF:ACK</code>（解除後に取消・クリア可）</p>
       </div>`;
   }
 
   root.innerHTML = `
     <div class="shell welcome-shell">
+      ${renderSessionChrome()}
       ${body}
       <footer class="app-footer">
         <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
@@ -1173,6 +1553,7 @@ function renderWelcome(): void {
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
   wireWelcomeUi();
+  wireSessionChrome();
   focusScan();
 }
 
@@ -1197,57 +1578,112 @@ function renderOverlay(): string {
 
   if (s.id === "error") {
     return `<div class="overlay"><div class="panel error-panel">
-      <h2>読み取れませんでした</h2>
+      <h2>${R.yomitori()}れませんでした</h2>
       <p class="big">${escapeHtml(s.message)}</p>
-      <p class="lead">Esc で戻る</p>
+      <p class="lead">Esc で${R.modoru()}</p>
     </div></div>`;
   }
 
   if (s.id === "pay-select") {
     const { total } = cartTotals(state.cart);
     return `<div class="overlay"><div class="panel">
-      <h2>お会計</h2>
+      <h2>お${R.kaikei()}</h2>
       <p class="big">${formatYen(total)}</p>
-      <p class="lead">お支払い方法を選んでください</p>
+      <p class="lead">お${R.shiharai()}${R.houhou()}を${R.erabu()}ください</p>
       <div class="choices">
-        <div class="choice"><strong>現金</strong><span>キー <kbd>M</kbd> / 操作QR</span></div>
+        <div class="choice"><strong>${R.genkin()}</strong><span>キー <kbd>M</kbd> / 操作QR</span></div>
         <div class="choice"><strong>キャッシュレス</strong><span>キー <kbd>Q</kbd> / 操作QR</span></div>
       </div>
-      <p class="lead">Esc で戻る</p>
+      <p class="lead">Esc で${R.modoru()}</p>
+    </div></div>`;
+  }
+
+  if (s.id === "cashless-select") {
+    const { total } = cartTotals(state.cart);
+    return `<div class="overlay"><div class="panel">
+      <h2>キャッシュレス</h2>
+      <p class="big">${formatYen(total)}</p>
+      <p class="lead">${R.houhou()}を${R.erabu()}ください</p>
+      <div class="choices">
+        <div class="choice">
+          <strong>CPM</strong>
+          <span>${R.kyaku()}のコードをスキャナで${R.yomitori()}る</span>
+          <span>キー <kbd>1</kbd> · <code>TCR:CMD:PAY:CPM</code></span>
+        </div>
+        <div class="choice">
+          <strong>MPM</strong>
+          <span>${R.gamen()}にコードを${R.hyoji()}→「${R.yomitori()}りました」</span>
+          <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
+        </div>
+      </div>
+      <div class="welcome-actions">
+        <button type="button" class="btn primary" id="btn-pay-cpm">CPM</button>
+        <button type="button" class="btn primary" id="btn-pay-mpm">MPM</button>
+      </div>
+      <p class="lead">Esc で${R.modoru()}</p>
     </div></div>`;
   }
 
   if (s.id === "cash") {
     const tender = s.tender ? Number(s.tender) : 0;
     return `<div class="overlay"><div class="panel">
-      <h2>現金</h2>
+      <h2>${R.genkin()}</h2>
       <div class="cash-math">
-        <div class="row"><span>合計</span><strong>${formatYen(s.total)}</strong></div>
-        <div class="row"><span>お預かり</span><strong>${s.tender ? formatYen(tender) : "—"}</strong></div>
+        <div class="row"><span>${R.goukei()}</span><strong>${formatYen(s.total)}</strong></div>
+        <div class="row"><span>${R.azukari()}</span><strong>${s.tender ? formatYen(tender) : "—"}</strong></div>
         ${
           s.change !== null
-            ? `<div class="row change"><span>おつり</span><span>${formatYen(s.change)}</span></div>`
+            ? `<div class="row change"><span>${R.otsuri()}</span><span>${formatYen(s.change)}</span></div>`
             : ""
         }
       </div>
       <div class="tender-display">${escapeHtml(s.tender || "0")}</div>
-      <p class="lead">数字キーでお預かり金額 → Enter で確定</p>
+      <p class="lead">数字キーで${R.azukari()}金額 → Enter で${R.kakutei()}</p>
     </div></div>`;
   }
 
-  if (s.id === "qr") {
-    const phaseLabel =
-      s.phase === "show"
-        ? "このコードをかざすイメージ"
-        : s.phase === "processing"
-          ? "処理中…"
-          : "完了";
-    return `<div class="overlay"><div class="panel">
-      <h2>キャッシュレス</h2>
-      <div class="qr-wrap">
-        <div class="qr-frame"><img alt="お支払い用のデモQR" src="${s.qrDataUrl}" /></div>
+  if (s.id === "cashless") {
+    if (s.mode === "cpm") {
+      if (s.phase === "ready") {
+        return `<div class="overlay"><div class="panel">
+          <h2>CPM</h2>
+          <p class="lead">${R.kyaku()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
+          <p class="big muted">スキャン待ち</p>
+          <p class="status-msg">※実際の決済は行いません（デモ）</p>
+          <p class="lead">Esc で${R.modoru()}</p>
+        </div></div>`;
+      }
+      const phaseLabel = s.phase === "processing" ? "決済待ち…" : "完了";
+      return `<div class="overlay"><div class="panel">
+        <h2>CPM</h2>
         <div class="qr-caption">${phaseLabel}</div>
         ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
+        <p class="status-msg">※実際の決済は行いません（デモ）</p>
+      </div></div>`;
+    }
+    // MPM
+    const phaseLabel =
+      s.phase === "ready"
+        ? "このコードをお客に読み取ってもらう"
+        : s.phase === "processing"
+          ? "決済待ち…"
+          : "完了";
+    return `<div class="overlay"><div class="panel">
+      <h2>MPM</h2>
+      <div class="qr-wrap">
+        ${
+          s.qrDataUrl
+            ? `<div class="qr-frame"><img alt="お支払い用のデモQR" src="${s.qrDataUrl}" /></div>`
+            : ""
+        }
+        <div class="qr-caption">${phaseLabel}</div>
+        ${s.phase === "processing" ? `<div class="progress"><i></i></div>` : ""}
+        ${
+          s.phase === "ready"
+            ? `<button type="button" class="btn primary" id="btn-mpm-read">${R.yomitori()}りました</button>
+               <p class="lead muted">Enter / <code>TCR:CMD:CONFIRM</code></p>`
+            : ""
+        }
         <p class="status-msg">※実際の決済は行いません（デモ）</p>
       </div>
     </div></div>`;
@@ -1257,6 +1693,17 @@ function renderOverlay(): string {
     return `<div class="overlay"><div class="panel">
       <h2>カートをクリアしますか？</h2>
       <p class="lead">もう一度 <kbd>C</kbd> または Enter / 操作QRでクリア。Esc でキャンセル。</p>
+    </div></div>`;
+  }
+
+  if (s.id === "confirm-abort") {
+    return `<div class="overlay"><div class="panel">
+      <h2>${R.kaikei()}を${R.chudan()}しますか？</h2>
+      <p class="lead">カートの${R.naiyou()}は${R.kieru()}。Enter / <kbd>X</kbd> / 操作コードで${R.machiuke()}へ。Esc でキャンセル。</p>
+      <div class="welcome-actions">
+        <button type="button" class="btn danger" id="btn-abort-confirm">${R.chudan()}する</button>
+        <button type="button" class="btn" id="btn-abort-cancel">キャンセル</button>
+      </div>
     </div></div>`;
   }
 
@@ -1281,45 +1728,55 @@ function render(): void {
   const flashClass =
     state.flash === "ok" ? "flash" : state.flash === "error" ? "flash-error" : "";
 
+  const staffHint = state.settings.selfCheckoutMode
+    ? `<span><kbd>H</kbd> ${R.tenin()}${R.yobidashi()}</span>`
+    : "";
+  const cartEditHints = canEditCartItems()
+    ? `<span><kbd>Esc</kbd> ${R.torikeshi()}</span>
+        <span><kbd>C</kbd> ${R.zen()}クリア</span>`
+    : `<span class="hint-locked"><kbd>Esc</kbd>／<kbd>C</kbd> ${R.tenin()}のみ</span>`;
+
   root.innerHTML = `
     <div class="shell">
+      ${renderSessionChrome()}
       <div class="brand">
         <span>ToyCashRegister</span>
         <small>${escapeHtml(state.statusNote)}</small>
       </div>
       <section class="totals ${flashClass}">
         <div class="row">
-          <span class="label">合計</span>
+          <span class="label">${R.goukei()}</span>
           <span class="total-value">${formatYen(total)}</span>
         </div>
         <div class="row">
-          <span class="label">点数</span>
-          <span class="count-value">${itemCount}点</span>
+          <span class="label">${R.tensuu()}</span>
+          <span class="count-value">${itemCount}${R.ten()}</span>
         </div>
       </section>
       <section class="hero ${flashClass}">
-        <div class="eyebrow">直前の商品</div>
-        <div class="product-name">${product ? escapeHtml(product.name) : "スキャン待ち"}</div>
+        <div class="eyebrow">${R.chokuzen()}の${R.shouhin()}</div>
+        <div class="product-name">${product ? escapeHtml(product.name) : R.scanMachi()}</div>
         ${
           product
             ? `<div class="product-meta">
-                <span>単価 <strong>${formatYen(product.price)}</strong></span>
+                <span>${R.tanika()} <strong>${formatYen(product.price)}</strong></span>
                 <span>JAN ${escapeHtml(product.jan)}</span>
-                ${product.provisional ? `<span class="badge">仮商品</span>` : ""}
+                ${product.provisional ? `<span class="badge">${R.kariShouhin()}</span>` : ""}
               </div>`
             : `<div class="product-meta"><span>バーコードスキャナまたはキーボードで入力</span></div>`
         }
         ${
           state.memberId
-            ? `<div class="member-chip">会員 <code>${escapeHtml(state.memberId)}</code></div>`
+            ? `<div class="member-chip">${R.kaiin()} <code>${escapeHtml(state.memberId)}</code></div>`
             : ""
         }
       </section>
       <section class="lines">${renderLines()}</section>
       <div class="hintbar">
-        <span><kbd>A</kbd> 会計</span>
-        <span><kbd>Esc</kbd> 取消</span>
-        <span><kbd>C</kbd> 全クリア</span>
+        <span><kbd>A</kbd> ${R.kaikei()}</span>
+        ${cartEditHints}
+        <span><kbd>X</kbd> ${R.chudan()}</span>
+        ${staffHint}
         <span><kbd>S</kbd> 音</span>
         <span><kbd>,</kbd> 設定</span>
       </div>
@@ -1334,6 +1791,9 @@ function render(): void {
 
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
+  wireSessionChrome();
+  wireAbortConfirmUi();
+  wireCashlessUi();
   wireAdminUi();
   if (state.screen.id === "admin") {
     adminDomTab = state.screen.tab;
@@ -1342,6 +1802,33 @@ function render(): void {
     adminDomTab = null;
   }
   focusScan();
+}
+
+function wireAbortConfirmUi(): void {
+  if (state.screen.id !== "confirm-abort") return;
+  root.querySelector("#btn-abort-confirm")?.addEventListener("click", () => {
+    void unlockAudio();
+    goIdle();
+  });
+  root.querySelector("#btn-abort-cancel")?.addEventListener("click", () => {
+    void unlockAudio();
+    cancelAbortConfirm();
+  });
+}
+
+function wireCashlessUi(): void {
+  root.querySelector("#btn-pay-cpm")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("PAY:CPM");
+  });
+  root.querySelector("#btn-pay-mpm")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("PAY:MPM");
+  });
+  root.querySelector("#btn-mpm-read")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("CONFIRM");
+  });
 }
 
 function wireScanInput(): void {

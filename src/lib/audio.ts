@@ -49,6 +49,14 @@ export function playCheckout(): void {
   tone(784, 0.18, "triangle", 0.07, 0.2);
 }
 
+/** セルフレジの店員呼出（耳につきやすい上昇トーン） */
+export function playStaffCall(): void {
+  tone(880, 0.11, "square", 0.055, 0);
+  tone(1175, 0.11, "square", 0.055, 0.13);
+  tone(1480, 0.16, "square", 0.06, 0.26);
+  tone(1175, 0.12, "square", 0.045, 0.44);
+}
+
 export function speak(text: string, enabled: boolean): void {
   if (!enabled) return;
   if (!("speechSynthesis" in window)) return;
