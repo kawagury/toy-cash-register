@@ -1,6 +1,6 @@
 import { DEMO_JANS, normalizeAndValidate } from "./jan";
 import { arbitraryPrice, plausiblePrice } from "./price";
-import { STORAGE_KEYS } from "./storage";
+import { getStoredJson, removeStoredJson, setStoredJson, STORAGE_KEYS } from "./storage";
 
 export type PriceSource = "external" | "plausible" | "arbitrary" | "manual";
 export type ProductSource =
@@ -38,7 +38,7 @@ function nowIso(): string {
 
 function loadRaw(): Record<string, Product> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.master);
+    const raw = getStoredJson(STORAGE_KEYS.master);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, Product>;
     return parsed && typeof parsed === "object" ? parsed : {};
@@ -48,7 +48,7 @@ function loadRaw(): Record<string, Product> {
 }
 
 function saveRaw(map: Record<string, Product>): void {
-  localStorage.setItem(STORAGE_KEYS.master, JSON.stringify(map));
+  setStoredJson(STORAGE_KEYS.master, JSON.stringify(map));
 }
 
 export function seedDemoProducts(): void {
@@ -139,7 +139,7 @@ export function deleteProduct(jan: string): boolean {
 }
 
 export function clearMaster(): void {
-  localStorage.removeItem(STORAGE_KEYS.master);
+  removeStoredJson(STORAGE_KEYS.master);
 }
 
 /** 保護者マスタ編集: 追加／上書き（JAN は正規化＋CD 検証） */
