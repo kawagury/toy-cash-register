@@ -101,35 +101,22 @@ body {
 }
 
 /*
-  ルビ有無でベースラインががたつかないよう、rt を絶対配置して本体の行ボックスから外す。
-  隣接するルビなし文字はベース文字と同じベースラインに揃う。
-  上余白は親（.btn 等の padding-top / --ruby-reserve）側で確保する。
+  ネイティブ ruby を維持（絶対配置は改行時に崩れるため使わない）。
+  ルビ有無のがたつきは親の padding-top / --ruby-reserve と
+  下寄せ（align-items: flex-end）で抑える。
 */
 ruby,
 ruby.rb {
   ruby-position: over;
   ruby-align: center;
-  display: inline-block;
-  position: relative;
-  padding-top: var(--ruby-reserve);
-  margin-top: calc(var(--ruby-reserve) * -1);
-  line-height: inherit;
-  vertical-align: baseline;
 }
 
 ruby rt,
 ruby.rb rt {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  transform: translateX(-50%);
   font-size: 0.42em;
   font-weight: 700;
   line-height: 1.05;
   color: var(--ink-soft);
-  text-align: center;
-  white-space: nowrap;
-  user-select: none;
 }
 
 ruby rp,
@@ -576,7 +563,7 @@ ruby.rb rp {
   flex: 1 1 0;
   font-size: clamp(1.02rem, 3.4vw, 1.28rem);
   font-weight: 800;
-  padding: calc(1.1rem + var(--ruby-reserve)) 0.85rem 1.1rem;
+  padding: calc(0.95rem + var(--ruby-reserve)) 0.85rem 0.95rem;
   width: auto;
   min-width: 0;
   /* 縦＝横で正方形に近づける */
@@ -585,7 +572,7 @@ ruby.rb rp {
   min-height: 0;
   border-radius: 1rem;
   letter-spacing: 0.02em;
-  line-height: 1.35;
+  line-height: 1.4;
   text-wrap: balance;
   word-break: keep-all;
   display: inline-flex;
@@ -600,7 +587,7 @@ ruby.rb rp {
   display: block;
   width: 100%;
   text-align: center;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 @media (max-width: 28rem) {
