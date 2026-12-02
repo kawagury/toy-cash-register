@@ -1,0 +1,14 @@
+# 宅内 enrichment プロキシ（Portainer 想定）
+# 使い方:
+#   export YAHOO_CLIENT_ID=...
+#   docker compose -f docker/docker-compose.yml up -d
+services:
+  tcr-proxy:
+    build: ./proxy
+    ports:
+      - "8787:8787"
+    environment:
+      PORT: "8787"
+      YAHOO_CLIENT_ID: "${YAHOO_CLIENT_ID:-}"
+      CORS_ORIGIN: "*"
+    restart: unless-stopped
