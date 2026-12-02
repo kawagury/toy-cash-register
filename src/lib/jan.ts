@@ -1,6 +1,12 @@
-/** JAN / EAN / UPC 正規化とチェックディジット検証 */
+/** JAN / EAN / UPC / ISBN 正規化とチェックディジット検証 */
 
-export type BarcodeKind = "ean13" | "ean8" | "upca";
+import {
+  isIsbn10,
+  isbn10ToIsbn13,
+  isIsbn13Book,
+} from "./isbn";
+
+export type BarcodeKind = "ean13" | "ean8" | "upca" | "isbn13";
 
 export interface ValidBarcode {
   ok: true;
@@ -40,15 +46,28 @@ export function verifyCheckDigit(code: string): boolean {
 /**
  * 入力を正規化して検証する。
  * - 先頭ゼロの揺れを揃える（UPC-A 12桁はそのまま、EAN-13 は13桁）
+ * - ISBN-10（末尾 X 可・ハイフン可）は ISBN-13（978…）へ変換
+ * - 978/979 の13桁は書籍 ISBN として kind=isbn13
  * - CD 不一致はエラー
  */
 export function normalizeAndValidate(input: string): BarcodeResult {
   const raw = input.trim();
   if (!raw) return { ok: false, raw, reason: "empty" };
 
-  const cleaned = raw.replace(/\s/g, "");
-  if (!/^\d+$/.test(cleaned)) {
+  // ハイフン除去。ISBN-10 末尾 X を許すため数字以外はここで判定
+  const cleaned = raw.replace(/[-\s]/g, "").toUpperCase();
+  if (!/^\d+$|^\d{9}[\dX]$/.test(cleaned)) {
     return { ok: false, raw, reason: "non_digit" };
+  }
+
+  // ISBN-10 → ISBN-13（978…）に揃えてマスタキーを一本化
+  if (cleaned.length === 10) {
+    if (!isIsbn10(cleaned)) {
+      return { ok: false, raw, reason: "bad_check_digit" };
+    }
+    const isbn13 = isbn10ToIsbn13(cleaned);
+    if (!isbn13) return { ok: false, raw, reason: "bad_check_digit" };
+    return { ok: true, raw, normalized: isbn13, kind: "isbn13" };
   }
 
   let normalized = cleaned;
@@ -75,7 +94,9 @@ export function normalizeAndValidate(input: string): BarcodeResult {
       ? "ean8"
       : normalized.length === 12
         ? "upca"
-        : "ean13";
+        : isIsbn13Book(normalized)
+          ? "isbn13"
+          : "ean13";
 
   return { ok: true, raw, normalized, kind };
 }
