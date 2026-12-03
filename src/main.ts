@@ -386,13 +386,20 @@ function screenNavKey(): string {
   return s.id;
 }
 
+/** 入場時にナビ枠を付けない画面（Enter が誤って先頭ボタン＝中断等を押さない） */
+function screenStartsWithoutNavHighlight(): boolean {
+  const id = state.screen.id;
+  // thanks: パッドを開く以外に押しやすいものがない
+  // register: 手打ち JAN の Enter 確定と中断ボタンが衝突しやすい
+  return id === "thanks" || id === "register";
+}
+
 function syncNavHighlight(resetIfScreenChanged = true): void {
   const key = screenNavKey();
   if (resetIfScreenChanged && key !== navScreenKey) {
     navScreenKey = key;
-    // ありがとう画面は操作ボタンが「パッドを開く」中心になりやすいので、
-    // 入場時はハイライトなし（矢印で初めて付ける）
-    navIndex = state.screen.id === "thanks" ? -1 : 0;
+    // 入場時はハイライトなし（矢印／パッドで初めて付ける）
+    navIndex = screenStartsWithoutNavHighlight() ? -1 : 0;
   } else {
     navScreenKey = key;
   }
