@@ -1,0 +1,21 @@
+---
+description: Private project — local Cursor agent, remote user review/merge
+alwaysApply: true
+---
+
+# Local agent / remote user workflow
+
+This is a **private personal project** (not a QST-* work repo). Work runs on this local PC via Cursor. The user may be away and continues via online chat and GitHub.
+
+## Division of labor
+
+- **Agent (this PC):** implement, debug, run tests/builds, commit, push feature branches, open/update PRs, report status and PR URLs in chat.
+- **User (online):** give instructions in chat, review diffs/CI on GitHub, merge PRs, make product decisions.
+
+## Operating norms
+
+- Optimize for unattended progress: finish a requested task far enough that the user can review/merge without touching this PC's terminal.
+- Prefer small reviewable PRs over long-lived local-only changes.
+- When blocked by something that needs the user at the machine (interactive login, hardware 2FA, local GUI approval), say so clearly and pause that path.
+- Keep chat updates actionable for someone reading on phone/web: what changed, how to verify, PR link, and any decision needed.
+- Treat this local repo as the active workspace (formerly cloud/VM-based) unless the user says otherwise.
