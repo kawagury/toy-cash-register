@@ -32,7 +32,7 @@ export type PadFocusMainMessage = {
 export type PadHidMessage = {
   v: 1;
   type: "hid";
-  /** "0"–"9" または "Backspace" */
+  /** 本体が受け付ける文字キー（数字・A–Z・Backspace・, など） */
   key: string;
   t: number;
 };
@@ -53,7 +53,9 @@ export function isPadKey(key: string): key is PadKey {
 }
 
 export function isPadHidKey(key: string): boolean {
-  return key === "Backspace" || /^\d$/.test(key);
+  if (key === "Backspace" || key === "Delete") return true;
+  if (key === "," || key === ".") return true;
+  return key.length === 1 && /^[0-9a-zA-Z]$/.test(key);
 }
 
 export function padHref(): string {
