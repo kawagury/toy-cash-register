@@ -61,6 +61,14 @@ _ssl_warned = False
 _using_certifi = False
 
 
+def normalize_jan_digits(raw: str) -> str:
+    """数字だけ残し、GTIN-14（先頭0）は EAN-13 へ揃える。"""
+    jan = re.sub(r"\D", "", raw)
+    if len(jan) == 14 and jan.startswith("0"):
+        return jan[1:]
+    return jan
+
+
 def _ssl_context() -> ssl.SSLContext:
     """HTTPS 用コンテキスト。可能なら certifi の CA 束を使う（Windows 向け）。"""
     global _using_certifi
@@ -497,7 +505,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         if path == "/api/lookup":
             raw = (qs.get("jan") or [""])[0]
-            jan = re.sub(r"\D", "", raw)
+            jan = normalize_jan_digits(raw)
             if not JAN_RE.match(jan):
                 self._send_json(400, {"error": "invalid_jan"})
                 return
