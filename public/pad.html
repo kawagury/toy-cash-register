@@ -260,8 +260,7 @@
           setStatus("本体と同じオリジンから「パッドを開く」で起動してください", "warn");
         }
 
-        function sendKey(key) {
-          var msg = { v: 1, type: "key", key: key, t: Date.now() };
+        function sendMsg(msg) {
           var sent = false;
           // 優先: BroadcastChannel。失敗時のみ storage / opener へ（二重配信を避ける）
           if (channel) {
@@ -287,6 +286,15 @@
               }
             }
           }
+        }
+
+        function sendKey(key) {
+          sendMsg({ v: 1, type: "key", key: key, t: Date.now() });
+        }
+
+        /** パッドにフォーカスがあるときの手打ち／スキャナ数字を本体へ中継 */
+        function sendHid(key) {
+          sendMsg({ v: 1, type: "hid", key: key, t: Date.now() });
         }
 
         /** タッチ後に本体へフォーカスを返し、HID スキャナ入力を本体へ戻す */
@@ -345,7 +353,7 @@
         });
 
         document.addEventListener("keydown", function (e) {
-          var map = {
+          var navMap = {
             ArrowUp: 1,
             ArrowDown: 1,
             ArrowLeft: 1,
@@ -353,13 +361,26 @@
             Enter: 1,
             Escape: 1,
           };
-          if (!map[e.key]) return;
-          e.preventDefault();
-          if (e.repeat) return;
-          var btn = document.querySelector('[data-key="' + e.key + '"]');
-          if (btn) pressVisual(btn);
-          sendKey(e.key);
-          window.setTimeout(returnFocusToMain, 0);
+          if (navMap[e.key]) {
+            e.preventDefault();
+            if (e.repeat) return;
+            var btn = document.querySelector('[data-key="' + e.key + '"]');
+            if (btn) pressVisual(btn);
+            sendKey(e.key);
+            window.setTimeout(returnFocusToMain, 0);
+            return;
+          }
+          // 数字／Backspace は本体のスキャナバッファへ転送（フォーカスがパッドに残っていても入力可）
+          if (e.key === "Backspace" || /^\d$/.test(e.key)) {
+            e.preventDefault();
+            if (e.repeat && e.key === "Backspace") {
+              // Backspace のリピートは許可（手直し用）
+            } else if (e.repeat) {
+              return;
+            }
+            sendHid(e.key);
+            return;
+          }
         });
       })();
     </script>
