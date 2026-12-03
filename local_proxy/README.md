@@ -49,9 +49,11 @@ python -m local_proxy --config /path/to/config.local.json --no-prompt
 
 ## API（docker プロキシ互換）
 
-- `GET /health` → `{"ok":true,"yahoo":true|false,"books":true}`
+- `GET /` → 案内 JSON（`ok: true`）。ブラウザでベース URL を開いた確認用
+- `GET /health` → `{"ok":true,"yahoo":true|false,"books":true}`（管理メニューの起動確認）
 - `GET /api/lookup?jan=4901234567894` → Yahoo（任意）→ ISBN なら Open Library／Google Books → それ以外は OFF
 - 例: `?jan=9784101001517` → `{"name":"...","source":"openlibrary"}` など（キー不要）
+- **lookup の 404** は「その JAN の商品が見つからない」ときです。プロキシ起動失敗ではありません（アプリ側は仮商品のまま続行し、必要ならブラウザ直の ISBN／OFF へフォールバック）
 
 ## 秘密情報
 

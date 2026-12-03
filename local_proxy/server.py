@@ -295,6 +295,26 @@ class ProxyHandler(BaseHTTPRequestHandler):
         path = parsed.path or "/"
         qs = urllib.parse.parse_qs(parsed.query)
 
+        if path in ("/", ""):
+            # ブラウザでベース URL を開いたときに「壊れている」と誤解されないよう案内を返す
+            self._send_json(
+                200,
+                {
+                    "service": "toy-cash-register-local-proxy",
+                    "ok": True,
+                    "endpoints": {
+                        "health": "GET /health",
+                        "lookup": "GET /api/lookup?jan=...",
+                    },
+                    "note": (
+                        "商品が見つからない lookup は 404 を返します"
+                        "（プロキシ異常ではありません）。"
+                        "起動確認は /health を使ってください。"
+                    ),
+                },
+            )
+            return
+
         if path == "/health":
             self._send_json(
                 200,
@@ -314,12 +334,27 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 return
             result = handle_lookup(jan, _yahoo_client_id)
             if not result:
-                self._send_json(404, {"error": "not_found"})
+                self._send_json(
+                    404,
+                    {
+                        "error": "not_found",
+                        "message": (
+                            "該当する商品が見つかりませんでした"
+                            "（プロキシ自体は正常です）"
+                        ),
+                    },
+                )
                 return
             self._send_json(200, result)
             return
 
-        self._send_json(404, {"error": "not_found"})
+        self._send_json(
+            404,
+            {
+                "error": "not_found",
+                "message": "未知のパスです。GET / または GET /health を確認してください。",
+            },
+        )
 
 
 def main(argv: list[str] | None = None) -> None:
