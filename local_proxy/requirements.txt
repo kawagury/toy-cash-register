@@ -1,0 +1,2 @@
+# Windows など、システムの CA 束が弱い環境向け（Yahoo HTTPS 用）
+certifi>=2024.0.0

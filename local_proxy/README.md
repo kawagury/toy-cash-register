@@ -3,13 +3,23 @@
 宅内に Docker / Portainer を常駐させず、**プレイ端末（または保護者 PC）でダウンロード実行**する薄い Python プロキシです。  
 `docker/proxy` と **同じ HTTP API** なので、レジ設定の「宅内APIのURL」はそのまま使えます。
 
-依存は **Python 3.10+ の標準ライブラリのみ**（追加 `pip install` 不要）。Windows / macOS / Linux（Raspberry Pi 含む）対応。
+依存は **Python 3.10+**。ロジック本体は標準ライブラリのみ。  
+**Windows では** Yahoo API の TLS 検証に失敗しやすいので、次を推奨します。
+
+```bash
+pip install -r local_proxy/requirements.txt
+```
+
+（`certifi` のみ。未導入でも起動はできますが、Yahoo が SSL エラーで空振り→404 に見えることがあります）
 
 ## 起動
 
 リポジトリを clone／展開したうえで、**リポジトリルート**から:
 
 ```bash
+# Windows 推奨（初回）
+pip install -r local_proxy/requirements.txt
+
 # Client ID を環境変数で渡す（推奨・対話なし）
 export YAHOO_CLIENT_ID=あなたのClientID   # Windows: set YAHOO_CLIENT_ID=...
 python -m local_proxy
@@ -50,7 +60,7 @@ python -m local_proxy --config /path/to/config.local.json --no-prompt
 ## API（docker プロキシ互換）
 
 - `GET /` → 案内 JSON（`ok: true`）。ブラウザでベース URL を開いた確認用
-- `GET /health` → `{"ok":true,"yahoo":true|false,"books":true}`（管理メニューの起動確認）
+- `GET /health` → `{"ok":true,"yahoo":true|false,"books":true,"certifi":true|false}`（管理メニューの起動確認）
 - `GET /api/lookup?jan=4901234567894` → Yahoo（任意・`jan_code`→`query`・桁揺れ・タイムアウト時リトライ）→ ISBN なら Open Library／Google Books → それ以外は OFF
 - 価格が取れないヒットは既定 **100 円** を埋め `priceEstimated: true`（`ESTIMATED_PRICE_YEN` で変更可）
 - 例: `?jan=9784101001517` → `{"name":"...","price":100,"priceEstimated":true,"source":"openlibrary"}` など（キー不要）
