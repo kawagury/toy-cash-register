@@ -9,6 +9,9 @@ dist/
 coverage/
 __pycache__/
 *.py[cod]
+# ローカルプロキシ用 venv（Pi / Debian の PEP 668 回避）
+.venv-proxy/
+.venv/
 # ローカルプロキシの秘密設定（Client ID 等）
 local_proxy/config.local.json
 **/config.local.json

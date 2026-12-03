@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.17.7**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.17.8**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -191,11 +191,24 @@ export YAHOO_CLIENT_ID=ここにClientID（リポジトリには書かない）
 
 #### 3a. ローカル Python プロキシ（ダウンロード実行・推奨）
 
-必要: **Python 3.10+**（本体は標準ライブラリ。Windows は `certifi` 推奨）。Windows / macOS / Linux（Raspberry Pi 含む）。
+必要: **Python 3.10+**（本体は標準ライブラリ。Windows / Pi は `certifi` 推奨）。Windows / macOS / Linux（Raspberry Pi 含む）。
+
+**Raspberry Pi OS / Debian** では `pip install` が `externally-managed-environment` で拒否されます。venv を使います:
+
+```bash
+# 初回のみ
+sudo apt install -y python3-venv python3-pip
+python3 -m venv .venv-proxy
+.venv-proxy/bin/pip install -r local_proxy/requirements.txt
+export YAHOO_CLIENT_ID=あなたのClientID
+.venv-proxy/bin/python -m local_proxy
+```
+
+Windows / Mac 例:
 
 ```bash
 # Windows 推奨（Yahoo HTTPS の証明書検証用・初回）
-pip install -r local_proxy/requirements.txt
+python -m pip install -r local_proxy/requirements.txt
 
 # 推奨: 環境変数で Client ID を渡す
 export YAHOO_CLIENT_ID=あなたのClientID
@@ -204,7 +217,7 @@ export YAHOO_CLIENT_ID=あなたのClientID
 python -m local_proxy
 ```
 
-`/health` の `yahoo:true` でも、SSL 失敗時は lookup が 404 に見えます。起動ログ／管理画面の `certifi=true` を確認してください（Win/Pi の保険）。管理メニューの起動コマンドにも `pip install -r local_proxy/requirements.txt` を含めています。
+`/health` の `yahoo:true` でも、SSL 失敗時は lookup が 404 に見えます。起動ログ／管理画面の `certifi=true` を確認してください。管理メニューで OS を「Raspberry Pi OS」にすると venv 付き起動コマンドがコピーできます。
 
 設定ファイルでも可（gitignore 済み・コミットしない）:
 

@@ -4,26 +4,41 @@
 `docker/proxy` と **同じ HTTP API** なので、レジ設定の「宅内APIのURL」はそのまま使えます。
 
 依存は **Python 3.10+**。ロジック本体は標準ライブラリのみ。  
-**Windows / Raspberry Pi** では Yahoo API の TLS 検証トラブル保険として、次を推奨します（Mac/Linux でも同様で問題ありません）。
+**Windows / Raspberry Pi** では Yahoo API の TLS 検証トラブル保険として `certifi`（`requirements.txt`）を推奨します。
+
+## Raspberry Pi OS / Debian 系（`externally-managed-environment`）
+
+Bookworm 以降はシステム Python への `pip install` が禁止されています。**venv を使ってください**（`--break-system-packages` は使わない）。
 
 ```bash
-python3 -m pip install -r local_proxy/requirements.txt
-# Windows 例: python -m pip install -r local_proxy/requirements.txt
+# 初回のみ（venv が無いとき）
+sudo apt install -y python3-venv python3-pip
+
+cd /path/to/toy-cash-register   # リポジトリルート
+python3 -m venv .venv-proxy
+.venv-proxy/bin/pip install -r local_proxy/requirements.txt
+export YAHOO_CLIENT_ID=あなたのClientID
+.venv-proxy/bin/python -m local_proxy
 ```
 
-（`certifi` のみ。未導入でも起動はできますが、Yahoo が SSL エラーで空振り→404 に見えることがあります。管理画面の起動確認で `certifi` を表示します）
+2回目以降:
 
-## 起動
+```bash
+export YAHOO_CLIENT_ID=あなたのClientID
+.venv-proxy/bin/python -m local_proxy
+```
+
+## 起動（Windows / Mac）
 
 リポジトリを clone／展開したうえで、**リポジトリルート**から:
 
 ```bash
 # Windows 推奨（初回）
-pip install -r local_proxy/requirements.txt
+python -m pip install -r local_proxy/requirements.txt
 
 # Client ID を環境変数で渡す（推奨・対話なし）
-export YAHOO_CLIENT_ID=あなたのClientID   # Windows: set YAHOO_CLIENT_ID=...
-python -m local_proxy
+export YAHOO_CLIENT_ID=あなたのClientID   # Windows PowerShell: $env:YAHOO_CLIENT_ID='...'
+python -m local_proxy                     # Mac は python3 -m local_proxy
 ```
 
 または設定ファイル:
@@ -47,6 +62,8 @@ python -m local_proxy
 ```bash
 python -m local_proxy --host 0.0.0.0 --port 8787
 python -m local_proxy --config /path/to/config.local.json --no-prompt
+# Pi の venv 例:
+# .venv-proxy/bin/python -m local_proxy --host 0.0.0.0 --port 8787
 ```
 
 ## レジ側の設定
