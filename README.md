@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.17.3**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.17.4**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -132,9 +132,9 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 
 | 優先 | ソース | キー | 得られるもの | 備考 |
 | --- | --- | --- | --- | --- |
-| 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（プロキシ側のみ） | 名前＋価格 | Public リポジトリ／Pages に Client ID を書かない |
-| 書籍 | Open Library → Google Books | **不要** | 本の名前（ISBN 978/979・ISBN-10） | Pages から直接可。価格は原則なし |
-| 補助 | Open Food Facts | **不要** | 主に食品名 | Pages から直接可。価格は原則なし |
+| 第一 | Yahoo!ショッピング商品検索 v3 | **YJDN Client ID**（プロキシ側のみ） | 名前＋価格 | `jan_code` → 空なら `query=JAN`。桁揺れ・長めタイムアウト・リトライ。価格無しは仮価格（既定 100 円） |
+| 書籍 | Open Library → Google Books | **不要** | 本の名前（ISBN 978/979・ISBN-10） | Pages から直接可。価格無しは仮価格 |
+| 補助 | Open Food Facts | **不要** | 主に食品名 | Pages から直接可。価格無しは仮価格 |
 | 非採用 | Amazon Creators API | — | — | 趣味用途の常時 lookup に不向き |
 | 非採用 | バーコードどころ／モノサーチ自動取得 | — | — | 生成専用／公式 API なし |
 
@@ -144,7 +144,7 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 | --- | --- | --- |
 | **A. Pages のみ** | 外部DB補助 ON・**宅内API URL は空** | ISBN → Open Library／Google Books。その他 JAN → Open Food Facts |
 | **B. プロキシ（Yahoo なし）** | プロキシ起動・`YAHOO_CLIENT_ID` **未設定** | プロキシが ISBN／OFF のみ返す（Yahoo スキップ） |
-| **C. プロキシ（Yahoo あり）** | Client ID 設定済み | Yahoo 第一（名前＋価格）→ だめなら ISBN／OFF |
+| **C. プロキシ（Yahoo あり）** | Client ID 設定済み | Yahoo（`jan_code`→`query`・桁揺れ）→ だめなら ISBN／OFF。価格無しは仮価格 |
 
 A / B は **YJDN Client ID なし**で enrichment できます。C だけ Client ID が必要です。
 
@@ -241,7 +241,7 @@ Portainer 例:
 API:
 
 - `GET /health`
-- `GET /api/lookup?jan=4901234567894`（Yahoo 優先 → だめなら OFF）
+- `GET /api/lookup?jan=4901234567894`（Yahoo `jan_code`→`query` → だめなら ISBN／OFF。価格無しは `priceEstimated`）
 
 #### 4. アプリ設定でプロキシ URL を指す
 
