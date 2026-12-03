@@ -1645,7 +1645,7 @@ function renderSettingsTab(): string {
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
       <h3 id="pad-guide-title">操作パッド（小型液晶）</h3>
-      <p class="lead muted">Pi 本体横の小型タッチ液晶向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。スキャナ入力のフォーカスは本体に残します。</p>
+      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。横長では左右分割になります。スキャナ入力のフォーカスは本体に残します。</p>
       <div class="admin-actions">
         <button type="button" class="btn primary" id="btn-open-pad" data-nav="open-pad">パッドを開く</button>
       </div>
