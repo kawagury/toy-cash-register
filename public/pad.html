@@ -11,7 +11,6 @@
     <style>
       :root {
         --bg: #0f4435;
-        --bg2: #1a6b52;
         --ink: #f3fff8;
         --ink-dim: rgba(243, 255, 248, 0.72);
         --key: #1f7a5e;
@@ -19,11 +18,12 @@
         --enter: #f0c24b;
         --enter-ink: #14352c;
         --esc: #b5471f;
+        --num: #246b56;
         --safe-t: env(safe-area-inset-top, 0px);
         --safe-r: env(safe-area-inset-right, 0px);
         --safe-b: env(safe-area-inset-bottom, 0px);
         --safe-l: env(safe-area-inset-left, 0px);
-        --pad-gap: 0.45rem;
+        --pad-gap: 0.4rem;
         font-family: "IBM Plex Sans JP", "Hiragino Sans", "Noto Sans JP", sans-serif;
       }
       * {
@@ -41,34 +41,35 @@
         user-select: none;
       }
       /*
-        既定: Pi 横の 800x480 サブ画面向け。
-        左 D-pad / 右 Esc・Enter を大きく中央寄せ（旧サイズのおおよそ2倍）。
+        既定: 800x480 横長。
+        左: 方向 / 中央: テンキー（JAN 手打ち） / 右: Esc・Enter
       */
       .pad {
         box-sizing: border-box;
         height: 100dvh;
         max-height: 100dvh;
         display: grid;
-        grid-template-columns: 1fr auto auto 1fr;
+        grid-template-columns: auto minmax(0, 1.2fr) auto;
         grid-template-rows: auto minmax(0, 1fr);
-        column-gap: 0.75rem;
-        row-gap: 0.25rem;
-        padding: calc(0.25rem + var(--safe-t)) calc(0.4rem + var(--safe-r))
-          calc(0.35rem + var(--safe-b)) calc(0.4rem + var(--safe-l));
+        column-gap: 0.55rem;
+        row-gap: 0.2rem;
+        padding: calc(0.22rem + var(--safe-t)) calc(0.35rem + var(--safe-r))
+          calc(0.28rem + var(--safe-b)) calc(0.35rem + var(--safe-l));
         min-height: 0;
+        align-items: stretch;
       }
       header {
         grid-column: 1 / -1;
       }
       header h1 {
         margin: 0;
-        font-size: clamp(0.9rem, 3.2vw, 1.15rem);
+        font-size: clamp(0.85rem, 2.8vw, 1.05rem);
         font-weight: 800;
         letter-spacing: 0.02em;
       }
       header p {
-        margin: 0.15rem 0 0;
-        font-size: clamp(0.68rem, 2.2vw, 0.78rem);
+        margin: 0.1rem 0 0;
+        font-size: clamp(0.62rem, 2vw, 0.72rem);
         color: var(--ink-dim);
         line-height: 1.3;
       }
@@ -76,8 +77,8 @@
         display: none;
       }
       .status {
-        margin-top: 0.15rem;
-        font-size: clamp(0.62rem, 2vw, 0.72rem);
+        margin-top: 0.1rem;
+        font-size: clamp(0.58rem, 1.8vw, 0.7rem);
         color: var(--ink-dim);
       }
       .status.ok {
@@ -87,25 +88,43 @@
         color: #ffd38a;
       }
       .pad-grid {
-        grid-column: 2;
         display: grid;
         grid-template-columns: 1fr 1fr 1fr;
         grid-template-rows: 1fr 1fr;
         gap: var(--pad-gap);
-        width: min(90vh, 54vw, 560px);
-        height: min(78vh, 400px);
+        width: min(28vh, 168px);
+        height: min(72vh, 360px);
         align-self: center;
-        justify-self: end;
-        margin: 0;
+        min-height: 0;
+      }
+      .numpad {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        grid-template-rows: repeat(4, 1fr);
+        gap: var(--pad-gap);
+        width: min(100%, 420px);
+        height: min(78vh, 400px);
+        justify-self: center;
+        align-self: center;
+        min-height: 0;
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr 1.2fr;
+        gap: var(--pad-gap);
+        width: min(26vh, 150px);
+        height: min(72vh, 360px);
+        align-self: center;
         min-height: 0;
       }
       .key {
         border: 0;
-        border-radius: 0.85rem;
+        border-radius: 0.7rem;
         background: linear-gradient(180deg, #24936f, var(--key));
-        box-shadow: 0 0.28rem 0 var(--key-edge);
+        box-shadow: 0 0.22rem 0 var(--key-edge);
         color: var(--ink);
-        font-size: clamp(2rem, 11vmin, 3.2rem);
+        font-size: clamp(1.35rem, 7vmin, 2.4rem);
         font-weight: 800;
         cursor: pointer;
         display: grid;
@@ -114,10 +133,14 @@
         min-width: 0;
         outline: none;
       }
+      .key-num {
+        background: linear-gradient(180deg, #2d8f70, var(--num));
+        font-size: clamp(1.55rem, 8vmin, 2.6rem);
+      }
       .key:active,
       .key.is-down {
-        transform: translateY(0.12rem);
-        box-shadow: 0 0.1rem 0 var(--key-edge);
+        transform: translateY(0.1rem);
+        box-shadow: 0 0.08rem 0 var(--key-edge);
       }
       .key-up {
         grid-column: 2;
@@ -135,80 +158,57 @@
         grid-column: 3;
         grid-row: 2;
       }
-      .actions {
-        grid-column: 3;
-        display: grid;
-        grid-template-columns: 1fr;
-        grid-template-rows: 1fr 1.2fr;
-        gap: var(--pad-gap);
-        width: min(52vh, 32vw, 300px);
-        height: min(78vh, 400px);
-        margin: 0;
-        align-self: center;
-        justify-self: start;
-        min-height: 0;
-      }
       .key-esc {
         background: linear-gradient(180deg, #d86a42, var(--esc));
-        box-shadow: 0 0.28rem 0 #6e2a12;
-        font-size: clamp(1.5rem, 7.5vmin, 2.4rem);
+        box-shadow: 0 0.22rem 0 #6e2a12;
+        font-size: clamp(1.15rem, 5.5vmin, 1.8rem);
         min-height: 0;
         height: 100%;
       }
       .key-enter {
         background: linear-gradient(180deg, #ffe08a, var(--enter));
         color: var(--enter-ink);
-        box-shadow: 0 0.28rem 0 #9a7a1e;
-        font-size: clamp(1.55rem, 7.8vmin, 2.5rem);
+        box-shadow: 0 0.22rem 0 #9a7a1e;
+        font-size: clamp(1.2rem, 5.8vmin, 1.9rem);
         min-height: 0;
         height: 100%;
       }
+      .key-bs {
+        background: linear-gradient(180deg, #3a7a68, #1f5a4a);
+        font-size: clamp(1.1rem, 5vmin, 1.6rem);
+      }
 
-      /* 縦長ウィンドウ（本体横ではなく単独プレビュー等）は上下積み */
+      /* 縦長プレビューは上:方向+Esc/Enter、下:テンキー */
       @media (min-height: 560px) and (max-aspect-ratio: 3/4) {
-        :root {
-          --pad-gap: 0.55rem;
-        }
         .pad {
-          grid-template-columns: 1fr;
-          grid-template-rows: auto minmax(0, 1fr) auto;
-          gap: var(--pad-gap);
-          padding: calc(0.55rem + var(--safe-t)) calc(0.65rem + var(--safe-r))
-            calc(0.65rem + var(--safe-b)) calc(0.65rem + var(--safe-l));
+          grid-template-columns: 1fr 1fr;
+          grid-template-rows: auto auto minmax(0, 1fr);
+          gap: 0.5rem;
+          padding: calc(0.5rem + var(--safe-t)) calc(0.6rem + var(--safe-r))
+            calc(0.6rem + var(--safe-b)) calc(0.6rem + var(--safe-l));
         }
-        header,
-        .pad-grid,
-        .actions {
-          grid-column: 1;
+        header {
+          grid-column: 1 / -1;
         }
         header p.hint {
           display: block;
         }
         .pad-grid {
-          width: min(100%, 34rem);
-          height: auto;
-          aspect-ratio: 3 / 2;
-          max-height: 100%;
-          justify-self: center;
-          align-self: center;
-          margin: 0 auto;
+          width: auto;
+          height: min(28vh, 200px);
+          justify-self: stretch;
         }
         .actions {
-          width: min(100%, 34rem);
-          height: auto;
-          grid-template-columns: 1fr 1.35fr;
-          grid-template-rows: none;
-          justify-self: center;
-          margin: 0 auto;
+          width: auto;
+          height: min(28vh, 200px);
+          justify-self: stretch;
         }
-        .key {
-          font-size: clamp(1.6rem, 8vmin, 2.6rem);
-        }
-        .key-esc,
-        .key-enter {
+        .numpad {
+          grid-column: 1 / -1;
+          width: min(100%, 28rem);
           height: auto;
-          min-height: clamp(4.2rem, 18vmin, 5.6rem);
-          font-size: clamp(1.2rem, 5vmin, 1.8rem);
+          aspect-ratio: 3 / 4;
+          max-height: 52vh;
         }
       }
     </style>
@@ -217,7 +217,7 @@
     <div class="pad">
       <header>
         <h1>操作パッド</h1>
-        <p class="hint">方向キーで枠を移動 · Enter で決定 · Esc で戻る／取消</p>
+        <p class="hint">方向で枠移動 · テンキーで JAN · Enter で決定 · Esc で戻る</p>
         <p class="status" id="status">接続準備中…</p>
       </header>
       <div class="pad-grid" role="group" aria-label="方向キー">
@@ -225,6 +225,20 @@
         <button type="button" class="key key-left" data-key="ArrowLeft" aria-label="左">←</button>
         <button type="button" class="key key-down" data-key="ArrowDown" aria-label="下">↓</button>
         <button type="button" class="key key-right" data-key="ArrowRight" aria-label="右">→</button>
+      </div>
+      <div class="numpad" role="group" aria-label="テンキー">
+        <button type="button" class="key key-num" data-hid="1" aria-label="1">1</button>
+        <button type="button" class="key key-num" data-hid="2" aria-label="2">2</button>
+        <button type="button" class="key key-num" data-hid="3" aria-label="3">3</button>
+        <button type="button" class="key key-num" data-hid="4" aria-label="4">4</button>
+        <button type="button" class="key key-num" data-hid="5" aria-label="5">5</button>
+        <button type="button" class="key key-num" data-hid="6" aria-label="6">6</button>
+        <button type="button" class="key key-num" data-hid="7" aria-label="7">7</button>
+        <button type="button" class="key key-num" data-hid="8" aria-label="8">8</button>
+        <button type="button" class="key key-num" data-hid="9" aria-label="9">9</button>
+        <button type="button" class="key key-bs" data-hid="Backspace" aria-label="一文字消す">⌫</button>
+        <button type="button" class="key key-num" data-hid="0" aria-label="0">0</button>
+        <button type="button" class="key key-enter" data-key="Enter" aria-label="決定">↵</button>
       </div>
       <div class="actions" role="group" aria-label="決定と取消">
         <button type="button" class="key key-esc" data-key="Escape" aria-label="戻る">Esc</button>
@@ -237,7 +251,6 @@
         var STORAGE_KEY = "tcr.pad.broadcast.v1";
         var statusEl = document.getElementById("status");
         var channel = null;
-        var linked = false;
 
         function setStatus(text, kind) {
           statusEl.textContent = text;
@@ -246,7 +259,6 @@
 
         try {
           channel = new BroadcastChannel(CHANNEL);
-          linked = true;
           setStatus("BroadcastChannel で本体と連携中", "ok");
         } catch (e) {
           channel = null;
@@ -254,7 +266,6 @@
         }
 
         if (window.opener && !window.opener.closed) {
-          linked = true;
           if (!channel) setStatus("opener.postMessage で本体と連携中", "ok");
         } else if (!channel) {
           setStatus("本体と同じオリジンから「パッドを開く」で起動してください", "warn");
@@ -262,7 +273,6 @@
 
         function sendMsg(msg) {
           var sent = false;
-          // 優先: BroadcastChannel。失敗時のみ storage / opener へ（二重配信を避ける）
           if (channel) {
             try {
               channel.postMessage(msg);
@@ -292,12 +302,10 @@
           sendMsg({ v: 1, type: "key", key: key, t: Date.now() });
         }
 
-        /** パッドにフォーカスがあるときの手打ち／スキャナ数字を本体へ中継 */
         function sendHid(key) {
           sendMsg({ v: 1, type: "hid", key: key, t: Date.now() });
         }
 
-        /** タッチ後に本体へフォーカスを返し、HID スキャナ入力を本体へ戻す */
         function returnFocusToMain() {
           try {
             if (document.activeElement && document.activeElement.blur) {
@@ -343,7 +351,6 @@
             e.preventDefault();
             pressVisual(btn);
             sendKey(btn.getAttribute("data-key"));
-            // 次フレームで本体へ戻す（このタッチの処理後）
             window.setTimeout(returnFocusToMain, 0);
           };
           btn.addEventListener("pointerdown", fire);
@@ -351,6 +358,28 @@
             e.preventDefault();
           });
         });
+
+        document.querySelectorAll("[data-hid]").forEach(function (btn) {
+          btn.setAttribute("tabindex", "-1");
+          var fire = function (e) {
+            e.preventDefault();
+            pressVisual(btn);
+            sendHid(btn.getAttribute("data-hid"));
+            window.setTimeout(returnFocusToMain, 0);
+          };
+          btn.addEventListener("pointerdown", fire);
+          btn.addEventListener("click", function (e) {
+            e.preventDefault();
+          });
+        });
+
+        /** 本体が受け付けるキーをできるだけそのまま転送 */
+        function isForwardableHid(key) {
+          if (key === "Backspace" || key === "Delete") return true;
+          if (key === "," || key === ".") return true;
+          if (key.length === 1 && /^[0-9a-zA-Z]$/.test(key)) return true;
+          return false;
+        }
 
         document.addEventListener("keydown", function (e) {
           var navMap = {
@@ -370,15 +399,11 @@
             window.setTimeout(returnFocusToMain, 0);
             return;
           }
-          // 数字／Backspace は本体のスキャナバッファへ転送（フォーカスがパッドに残っていても入力可）
-          if (e.key === "Backspace" || /^\d$/.test(e.key)) {
+          if (isForwardableHid(e.key)) {
             e.preventDefault();
-            if (e.repeat && e.key === "Backspace") {
-              // Backspace のリピートは許可（手直し用）
-            } else if (e.repeat) {
-              return;
-            }
-            sendHid(e.key);
+            if (e.repeat && e.key !== "Backspace" && e.key !== "Delete") return;
+            var hidKey = e.key === "Delete" ? "Backspace" : e.key;
+            sendHid(hidKey);
             return;
           }
         });

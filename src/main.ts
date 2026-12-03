@@ -386,31 +386,97 @@ function screenNavKey(): string {
   return s.id;
 }
 
-/** 入場時にナビ枠を付けない画面（Enter が誤って先頭ボタン＝中断等を押さない） */
-function screenStartsWithoutNavHighlight(): boolean {
+function isNavTargetDisabled(el: HTMLElement): boolean {
+  if (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") {
+    return true;
+  }
+  if (el instanceof HTMLButtonElement && el.disabled) return true;
+  return false;
+}
+
+/**
+ * 中断・パッドを開くより「進む」系を優先した初期ハイライト位置。
+ * 待ち受け→開始、スキャン→お会計、など。
+ */
+function preferredForwardNavIndex(targets: HTMLElement[]): number {
+  if (targets.length === 0) return 0;
+  const find = (pred: (el: HTMLElement) => boolean): number =>
+    targets.findIndex((el) => pred(el) && !isNavTargetDisabled(el));
+
   const id = state.screen.id;
-  // thanks: パッドを開く以外に押しやすいものがない
-  // register: 手打ち JAN の Enter 確定と中断ボタンが衝突しやすい
-  return id === "thanks" || id === "register";
+  if (id === "idle") {
+    const mybag = find((el) => el.id === "btn-start-mybag");
+    if (mybag >= 0) return mybag;
+    const bag = find((el) => el.id === "btn-start-bag");
+    if (bag >= 0) return bag;
+  }
+  if (id === "register") {
+    // 空カートで disabled でも枠はお会計へ（中断に落ちない）
+    const checkoutAny = targets.findIndex((el) => el.id === "btn-checkout");
+    if (checkoutAny >= 0) return checkoutAny;
+  }
+  if (id === "member-ask") {
+    const yes = find((el) => el.id === "btn-member-yes");
+    if (yes >= 0) return yes;
+  }
+  if (id === "pay-select") {
+    const qr = find((el) => el.id === "btn-pay-qr");
+    if (qr >= 0) return qr;
+  }
+  if (id === "cashless-select") {
+    const mpm = find((el) => el.id === "btn-pay-mpm");
+    if (mpm >= 0) return mpm;
+  }
+  if (id === "confirm-abort") {
+    const cancel = find((el) => el.id === "btn-abort-cancel");
+    if (cancel >= 0) return cancel;
+  }
+
+  const primary = find(
+    (el) =>
+      el.classList.contains("primary") ||
+      el.classList.contains("choice-btn-primary"),
+  );
+  if (primary >= 0) return primary;
+
+  const nonAbort = find(
+    (el) => el.id !== "btn-abort" && el.id !== "btn-open-pad",
+  );
+  if (nonAbort >= 0) return nonAbort;
+  return 0;
+}
+
+/** 入場時にナビ枠を付けない画面 */
+function screenStartsWithoutNavHighlight(): boolean {
+  // thanks: 押しやすいのがパッドを開く程度
+  return state.screen.id === "thanks";
 }
 
 function syncNavHighlight(resetIfScreenChanged = true): void {
   const key = screenNavKey();
   if (resetIfScreenChanged && key !== navScreenKey) {
     navScreenKey = key;
-    // 入場時はハイライトなし（矢印／パッドで初めて付ける）
-    navIndex = screenStartsWithoutNavHighlight() ? -1 : 0;
+    // thanks はなし。他は進む系ボタンを初期位置に
+    navIndex = screenStartsWithoutNavHighlight() ? -1 : -2;
   } else {
     navScreenKey = key;
   }
   const apply = (): void => {
     const targets = collectNavTargets(root);
-    if (targets.length === 0 || navIndex < 0) {
-      if (targets.length === 0) navIndex = 0;
+    if (targets.length === 0) {
+      navIndex = 0;
       clearNavHighlight(root);
       return;
     }
-    if (navIndex >= targets.length) navIndex = 0;
+    if (navIndex < 0) {
+      if (navIndex === -1) {
+        clearNavHighlight(root);
+        return;
+      }
+      // -2: 進む系の初期位置へ解決
+      navIndex = preferredForwardNavIndex(targets);
+    }
+    if (navIndex >= targets.length) navIndex = preferredForwardNavIndex(targets);
     applyNavHighlightClass(targets, navIndex);
   };
   apply();
@@ -421,9 +487,9 @@ function syncNavHighlight(resetIfScreenChanged = true): void {
 function moveHighlight(dir: ReturnType<typeof padKeyToDir>): void {
   const targets = collectNavTargets(root);
   if (targets.length === 0) return;
-  // 未選択（-1）からの初回矢印は先頭へ
+  // 未選択（-1）からの初回矢印は進む系へ
   if (navIndex < 0) {
-    navIndex = 0;
+    navIndex = preferredForwardNavIndex(targets);
     applyNavHighlightClass(targets, navIndex);
     focusScan();
     return;
@@ -475,7 +541,7 @@ function reclaimFocusFromPad(): void {
   focusScan();
 }
 
-/** パッド経由の手打ち／スキャナ数字を本体バッファへ反映 */
+/** パッド経由の手打ち／スキャナ入力を本体へ反映 */
 function bumpScanIdleClear(): void {
   if (scanTimer) window.clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
@@ -485,34 +551,129 @@ function bumpScanIdleClear(): void {
   }, 12_000);
 }
 
+function appendScanBufferChar(ch: string): void {
+  if (!hiddenInput) focusScan();
+  if (!hiddenInput) return;
+  hiddenInput.value += ch;
+  bumpScanIdleClear();
+}
+
+function scanBufferBackspace(): void {
+  if (!hiddenInput) return;
+  hiddenInput.value = hiddenInput.value.slice(0, -1);
+  bumpScanIdleClear();
+}
+
+/**
+ * パッド側で受けたキーを、本体 onKeyDown と同様に処理する。
+ * （マルチディスプレイでフォーカスがパッドに残っても操作できるようにする）
+ */
 function handlePadHid(key: string): void {
   void unlockAudio();
-  if (isAdminScreen()) return;
-
-  // 現金お預かり入力中は tender へ
-  if (state.screen.id === "cash" && state.screen.change === null) {
-    if (key === "Backspace") {
-      cashBackspace();
-    } else if (/^\d$/.test(key)) {
-      appendCashDigits(key);
-    }
+  if (isAdminScreen()) {
     reclaimFocusFromPad();
     return;
   }
 
-  // レジ等: 隠しスキャナ入力へ積む（パッドにフォーカスが残っていても手打ち可）
-  if (!hiddenInput) {
-    focusScan();
+  const raw = key === "Delete" ? "Backspace" : key;
+  const upper = raw.length === 1 ? raw.toUpperCase() : raw;
+
+  // 現金お預かり
+  if (state.screen.id === "cash" && state.screen.change === null) {
+    if (raw === "Backspace") {
+      cashBackspace();
+      reclaimFocusFromPad();
+      return;
+    }
+    if (/^\d$/.test(raw)) {
+      appendCashDigits(raw);
+      reclaimFocusFromPad();
+      return;
+    }
   }
-  if (!hiddenInput) return;
-  if (key === "Backspace") {
-    hiddenInput.value = hiddenInput.value.slice(0, -1);
-  } else if (/^\d$/.test(key)) {
-    hiddenInput.value += key;
-  } else {
+
+  // ポイントカード確認
+  if (state.screen.id === "member-ask") {
+    if (upper === "Y") {
+      dispatchCommand("MEMBER:YES");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "N") {
+      dispatchCommand("MEMBER:NO");
+      reclaimFocusFromPad();
+      return;
+    }
+  }
+
+  // キャッシュレス方式
+  if (state.screen.id === "cashless-select") {
+    if (raw === "1") {
+      dispatchCommand("PAY:CPM");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (raw === "2") {
+      dispatchCommand("PAY:MPM");
+      reclaimFocusFromPad();
+      return;
+    }
+  }
+
+  // 本体ショートカット（A/C/M/Q/S/X/H/,）
+  if (upper === "A") {
+    dispatchCommand("CHECKOUT");
+    reclaimFocusFromPad();
     return;
   }
-  bumpScanIdleClear();
+  if (upper === "C") {
+    dispatchCommand("CLEAR");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (upper === "M") {
+    dispatchCommand("PAY:CASH");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (upper === "Q") {
+    dispatchCommand("PAY:QR");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (upper === "S") {
+    dispatchCommand("SOUND");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (upper === "X") {
+    dispatchCommand("ABORT");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (upper === "H") {
+    dispatchCommand("STAFF:CALL");
+    reclaimFocusFromPad();
+    return;
+  }
+  if (raw === "," || raw === ".") {
+    dispatchCommand("SETTINGS");
+    reclaimFocusFromPad();
+    return;
+  }
+
+  // 数字／Backspace → スキャナバッファ（JAN 手打ち・スキャナ）
+  if (raw === "Backspace") {
+    scanBufferBackspace();
+    reclaimFocusFromPad();
+    return;
+  }
+  if (/^\d$/.test(raw)) {
+    appendScanBufferChar(raw);
+    reclaimFocusFromPad();
+    return;
+  }
+
   reclaimFocusFromPad();
 }
 
@@ -768,9 +929,15 @@ function renderSessionChrome(): string {
   return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
 }
 
-/** フッター用（パッド起動。自動収集でナビ対象） */
+/** フッター用（パッド起動。スキャン等ではナビ対象外＝進む系を優先） */
 function renderPadOpenControl(): string {
-  return `<button type="button" class="pad-open-btn" id="btn-open-pad" title="Pi横の小型液晶向けパッド">パッドを${rb("開", "ひら")}く</button>`;
+  const skipNav =
+    state.screen.id === "register" ||
+    state.screen.id === "idle" ||
+    state.screen.id === "thanks"
+      ? " data-nav-skip"
+      : "";
+  return `<button type="button" class="pad-open-btn" id="btn-open-pad" title="Pi横の小型液晶向けパッド"${skipNav}>パッドを${rb("開", "ひら")}く</button>`;
 }
 
 function wireSessionChrome(): void {
