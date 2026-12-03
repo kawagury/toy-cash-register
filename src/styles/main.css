@@ -1047,6 +1047,7 @@ ruby.rb rp {
   .btn.start-btn,
   .btn.primary,
   button.choice.choice-btn,
+  button.remove-line-item,
   a.btn,
   label.check,
   .pad-open-btn,
@@ -1068,6 +1069,7 @@ ruby.rb rp {
   .btn.start-btn,
   .btn.primary,
   button.choice.choice-btn,
+  button.remove-line-item,
   a.btn,
   label.check,
   .pad-open-btn,
@@ -1538,6 +1540,30 @@ button.choice.choice-btn strong {
 .proxy-guide code {
   font-size: 0.8em;
   word-break: break-all;
+}
+
+.proxy-client-id-label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.proxy-client-id-label input {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.remove-line-list {
+  display: grid;
+  gap: 0.55rem;
+  width: 100%;
+}
+
+.remove-line-item {
+  text-align: left;
 }
 
 .proxy-code {
