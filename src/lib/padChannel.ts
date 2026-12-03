@@ -18,6 +18,15 @@ export type PadKeyMessage = {
   t: number;
 };
 
+/** パッド操作後に本体へフォーカスを戻す要求 */
+export type PadFocusMainMessage = {
+  v: 1;
+  type: "pad-focus-main";
+  t: number;
+};
+
+export type PadMessage = PadKeyMessage | PadFocusMainMessage;
+
 const PAD_KEYS = new Set<string>([
   "ArrowUp",
   "ArrowDown",
@@ -36,33 +45,65 @@ export function padHref(): string {
   return `${base}pad.html`;
 }
 
-function parseKeyMessage(raw: unknown): PadKeyMessage | null {
+function parsePadMessage(raw: unknown): PadMessage | null {
   if (!raw || typeof raw !== "object") return null;
-  const m = raw as Partial<PadKeyMessage>;
-  if (m.v !== 1 || m.type !== "key" || typeof m.key !== "string") return null;
-  if (!isPadKey(m.key)) return null;
-  return { v: 1, type: "key", key: m.key, t: Number(m.t) || Date.now() };
+  const m = raw as Partial<PadMessage>;
+  if (m.v !== 1 || typeof m.type !== "string") return null;
+  if (m.type === "pad-focus-main") {
+    return { v: 1, type: "pad-focus-main", t: Number(m.t) || Date.now() };
+  }
+  if (m.type === "key") {
+    const keyMsg = m as Partial<PadKeyMessage>;
+    if (typeof keyMsg.key !== "string" || !isPadKey(keyMsg.key)) return null;
+    return {
+      v: 1,
+      type: "key",
+      key: keyMsg.key,
+      t: Number(keyMsg.t) || Date.now(),
+    };
+  }
+  return null;
 }
 
+export type PadSubscriptionHandlers = {
+  onKey: (key: PadKey) => void;
+  /** パッドが本体へフォーカス返却を求めたとき */
+  onFocusMain?: () => void;
+};
+
 /**
- * 本体側: パッドからのキーを受け取る。
+ * 本体側: パッドからのキー／フォーカス返却要求を受け取る。
  * BroadcastChannel 優先。未対応／失敗時は localStorage イベントへフォールバック。
  */
-export function subscribePadKeys(onKey: (key: PadKey) => void): () => void {
+export function subscribePadKeys(
+  onKeyOrHandlers: ((key: PadKey) => void) | PadSubscriptionHandlers,
+): () => void {
+  const handlers: PadSubscriptionHandlers =
+    typeof onKeyOrHandlers === "function"
+      ? { onKey: onKeyOrHandlers }
+      : onKeyOrHandlers;
+
   /** BroadcastChannel と postMessage / storage の二重配信を抑止 */
-  let lastDeliveredT = 0;
+  let lastKeyT = 0;
+  let lastFocusT = 0;
   let channel: BroadcastChannel | null = null;
 
-  const deliver = (msg: PadKeyMessage) => {
-    if (msg.t <= lastDeliveredT) return;
-    lastDeliveredT = msg.t;
-    onKey(msg.key);
+  const deliver = (msg: PadMessage) => {
+    if (msg.type === "pad-focus-main") {
+      if (msg.t <= lastFocusT) return;
+      lastFocusT = msg.t;
+      handlers.onFocusMain?.();
+      return;
+    }
+    if (msg.t <= lastKeyT) return;
+    lastKeyT = msg.t;
+    handlers.onKey(msg.key);
   };
 
   try {
     channel = new BroadcastChannel(PAD_CHANNEL_NAME);
     channel.onmessage = (ev) => {
-      const msg = parseKeyMessage(ev.data);
+      const msg = parsePadMessage(ev.data);
       if (msg) deliver(msg);
     };
   } catch {
@@ -72,7 +113,7 @@ export function subscribePadKeys(onKey: (key: PadKey) => void): () => void {
   const onStorage = (ev: StorageEvent) => {
     if (ev.key !== PAD_STORAGE_KEY || !ev.newValue) return;
     try {
-      const msg = parseKeyMessage(JSON.parse(ev.newValue));
+      const msg = parsePadMessage(JSON.parse(ev.newValue));
       if (msg) deliver(msg);
     } catch {
       /* ignore */
@@ -82,7 +123,7 @@ export function subscribePadKeys(onKey: (key: PadKey) => void): () => void {
 
   const onMessage = (ev: MessageEvent) => {
     if (ev.origin !== window.location.origin) return;
-    const msg = parseKeyMessage(ev.data);
+    const msg = parsePadMessage(ev.data);
     if (msg) deliver(msg);
   };
   window.addEventListener("message", onMessage);
@@ -94,21 +135,35 @@ export function subscribePadKeys(onKey: (key: PadKey) => void): () => void {
   };
 }
 
-/** パッドウィンドウを開く（既存があればフォーカス） */
+/** パッドウィンドウを開く（既存があれば再利用。本体フォーカスは奪い過ぎない） */
 export function openPadWindow(existing: Window | null): Window | null {
   // Pi 横の 800x480 小型液晶を想定（縦長ポップアップだと Esc/Enter がはみ出しやすい）
   const features =
     "popup=yes,width=800,height=480,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
+
+  const reclaimMainFocus = () => {
+    try {
+      window.focus();
+    } catch {
+      /* ignore */
+    }
+  };
+
   try {
     if (existing && !existing.closed) {
-      existing.focus();
+      // 再オープン時に pad.focus() しない（スキャナ入力がパッドへ吸われるのを防ぐ）
+      reclaimMainFocus();
       return existing;
     }
   } catch {
     /* cross-window 検査失敗時は開き直す */
   }
   try {
-    return window.open(padHref(), "tcr-pad", features);
+    const win = window.open(padHref(), "tcr-pad", features);
+    // open 直後はパッドにフォーカスが移りがちなので本体へ戻す
+    window.setTimeout(reclaimMainFocus, 0);
+    window.setTimeout(reclaimMainFocus, 50);
+    return win;
   } catch {
     return null;
   }

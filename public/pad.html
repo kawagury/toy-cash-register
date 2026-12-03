@@ -101,6 +101,8 @@
         place-items: center;
         min-height: 0;
         min-width: 0;
+        /* フォーカスリングを持たせない（本体のスキャナ入力を奪い続けない） */
+        outline: none;
       }
       .key:active,
       .key.is-down {
@@ -289,6 +291,39 @@
           }
         }
 
+        /** タッチ後に本体へフォーカスを返し、HID スキャナ入力を本体へ戻す */
+        function returnFocusToMain() {
+          try {
+            if (document.activeElement && document.activeElement.blur) {
+              document.activeElement.blur();
+            }
+          } catch (e) {
+            /* ignore */
+          }
+          if (window.opener && !window.opener.closed) {
+            try {
+              window.opener.focus();
+            } catch (e) {
+              /* ignore */
+            }
+            try {
+              window.opener.postMessage(
+                { v: 1, type: "pad-focus-main", t: Date.now() },
+                window.location.origin,
+              );
+            } catch (e) {
+              /* ignore */
+            }
+          }
+          if (channel) {
+            try {
+              channel.postMessage({ v: 1, type: "pad-focus-main", t: Date.now() });
+            } catch (e) {
+              /* ignore */
+            }
+          }
+        }
+
         function pressVisual(btn) {
           btn.classList.add("is-down");
           window.setTimeout(function () {
@@ -297,10 +332,13 @@
         }
 
         document.querySelectorAll("[data-key]").forEach(function (btn) {
+          btn.setAttribute("tabindex", "-1");
           var fire = function (e) {
             e.preventDefault();
             pressVisual(btn);
             sendKey(btn.getAttribute("data-key"));
+            // 次フレームで本体へ戻す（このタッチの処理後）
+            window.setTimeout(returnFocusToMain, 0);
           };
           btn.addEventListener("pointerdown", fire);
           btn.addEventListener("click", function (e) {
@@ -323,6 +361,7 @@
           var btn = document.querySelector('[data-key="' + e.key + '"]');
           if (btn) pressVisual(btn);
           sendKey(e.key);
+          window.setTimeout(returnFocusToMain, 0);
         });
       })();
     </script>
