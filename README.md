@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.17.7**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.17.7**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -204,7 +204,7 @@ export YAHOO_CLIENT_ID=あなたのClientID
 python -m local_proxy
 ```
 
-`/health` の `yahoo:true` でも、SSL 失敗時は lookup が 404 に見えます。起動ログの `certifi=true` を確認してください。
+`/health` の `yahoo:true` でも、SSL 失敗時は lookup が 404 に見えます。起動ログ／管理画面の `certifi=true` を確認してください（Win/Pi の保険）。管理メニューの起動コマンドにも `pip install -r local_proxy/requirements.txt` を含めています。
 
 設定ファイルでも可（gitignore 済み・コミットしない）:
 
