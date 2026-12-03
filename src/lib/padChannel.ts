@@ -96,8 +96,9 @@ export function subscribePadKeys(onKey: (key: PadKey) => void): () => void {
 
 /** パッドウィンドウを開く（既存があればフォーカス） */
 export function openPadWindow(existing: Window | null): Window | null {
+  // Pi 横の 800x480 小型液晶を想定（縦長ポップアップだと Esc/Enter がはみ出しやすい）
   const features =
-    "popup=yes,width=380,height=560,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
+    "popup=yes,width=800,height=480,menubar=no,toolbar=no,location=no,status=no,resizable=yes";
   try {
     if (existing && !existing.closed) {
       existing.focus();
