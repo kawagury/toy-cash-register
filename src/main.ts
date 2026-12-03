@@ -458,17 +458,32 @@ function handleEnterAction(): void {
   }
 }
 
+/** パッド操作後に本体ウィンドウ＋スキャナ入力へフォーカスを戻す */
+function reclaimFocusFromPad(): void {
+  try {
+    window.focus();
+  } catch {
+    /* ignore */
+  }
+  focusScan();
+}
+
 function handlePadKey(key: PadKey): void {
   void unlockAudio();
+  // キー処理の前後で本体へフォーカスを戻し、HID スキャナがパッドに吸われないようにする
+  reclaimFocusFromPad();
   if (key === "Escape") {
     dispatchCommand("UNDO");
+    reclaimFocusFromPad();
     return;
   }
   if (key === "Enter") {
     handleEnterAction();
+    reclaimFocusFromPad();
     return;
   }
   moveHighlight(padKeyToDir(key));
+  reclaimFocusFromPad();
 }
 
 function openControlPad(): void {
@@ -480,12 +495,16 @@ function openControlPad(): void {
     render();
     return;
   }
-  state.statusNote = "操作パッドを開きました";
+  state.statusNote = "操作パッドを開きました（スキャナ入力は本体のまま）";
   // 管理画面のステータスだけ更新したい場合もあるが、簡易に render
   if (state.screen.id === "admin") {
-    state.proxyGuideMessage = "操作パッドを別ウィンドウで開きました（小型液晶向け）";
+    state.proxyGuideMessage =
+      "操作パッドを別ウィンドウで開きました。タッチ後は本体へフォーカスを戻します（スキャナ用）。";
   }
   render();
+  // 開いた直後にパッドへフォーカスが奪われても本体へ戻す
+  reclaimFocusFromPad();
+  window.setTimeout(reclaimFocusFromPad, 80);
 }
 
 function goRegister(): void {
@@ -1645,7 +1664,7 @@ function renderSettingsTab(): string {
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
       <h3 id="pad-guide-title">操作パッド（小型液晶）</h3>
-      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。横長では左右分割になります。スキャナ入力のフォーカスは本体に残します。</p>
+      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。横長では左右分割。タッチのたびに本体へフォーカスを戻し、HID スキャナがパッド側に吸われないようにします。</p>
       <div class="admin-actions">
         <button type="button" class="btn primary" id="btn-open-pad" data-nav="open-pad">パッドを開く</button>
       </div>
@@ -2613,8 +2632,13 @@ async function boot(): Promise<void> {
     focusScan();
   });
 
-  subscribePadKeys((key) => {
-    handlePadKey(key);
+  subscribePadKeys({
+    onKey: (key) => {
+      handlePadKey(key);
+    },
+    onFocusMain: () => {
+      reclaimFocusFromPad();
+    },
   });
 
   render();
