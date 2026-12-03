@@ -2117,6 +2117,9 @@ function render(): void {
       </section>
       <section class="lines" aria-label="商品リスト">${renderLines()}</section>
       <div class="register-bottom">
+        <div class="register-checkout-actions">
+          <button type="button" class="btn primary checkout-btn" id="btn-checkout" data-nav="checkout" ${itemCount === 0 ? "disabled" : ""}>お${R.kaikei()}</button>
+        </div>
         <div class="hintbar">
           <span><kbd>A</kbd> ${R.kaikei()}</span>
           ${cartEditHints}
@@ -2139,6 +2142,7 @@ function render(): void {
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
   wireSessionChrome();
+  wireCheckoutUi();
   wirePadOpenUi();
   wireAbortConfirmUi();
   wireRemoveLineUi();
@@ -2168,6 +2172,15 @@ function wireAbortConfirmUi(): void {
   root.querySelector("#btn-abort-cancel")?.addEventListener("click", () => {
     void unlockAudio();
     cancelAbortConfirm();
+  });
+}
+
+/** スキャン画面の「お会計」ボタン（キー A / CHECKOUT と同じ） */
+function wireCheckoutUi(): void {
+  if (state.screen.id !== "register") return;
+  root.querySelector("#btn-checkout")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("CHECKOUT");
   });
 }
 
