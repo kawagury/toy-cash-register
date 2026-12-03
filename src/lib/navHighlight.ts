@@ -105,7 +105,9 @@ export function collectNavTargets(root: ParentNode): HTMLElement[] {
     if (shouldSkip(raw)) continue;
     const el = preferLabelOverCheckbox(raw);
     if (!el || seen.has(el)) continue;
-    if (!isOperable(el) || !isElementVisible(el)) continue;
+    // data-nav 付きは disabled でも枠候補に残す（空カートのお会計など）
+    const keepDisabled = el.hasAttribute("data-nav");
+    if ((!isOperable(el) && !keepDisabled) || !isElementVisible(el)) continue;
     seen.add(el);
     out.push(el);
   }
