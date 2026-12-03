@@ -40,16 +40,25 @@
         touch-action: manipulation;
         user-select: none;
       }
+      /*
+        既定: Pi 横の 800x480 サブ画面向け。
+        左 D-pad / 右 Esc・Enter を大きく中央寄せ（旧サイズのおおよそ2倍）。
+      */
       .pad {
         box-sizing: border-box;
         height: 100dvh;
         max-height: 100dvh;
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
-        gap: var(--pad-gap);
-        padding: calc(0.45rem + var(--safe-t)) calc(0.55rem + var(--safe-r))
-          calc(0.55rem + var(--safe-b)) calc(0.55rem + var(--safe-l));
+        grid-template-columns: 1fr auto auto 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+        column-gap: 0.75rem;
+        row-gap: 0.25rem;
+        padding: calc(0.25rem + var(--safe-t)) calc(0.4rem + var(--safe-r))
+          calc(0.35rem + var(--safe-b)) calc(0.4rem + var(--safe-l));
         min-height: 0;
+      }
+      header {
+        grid-column: 1 / -1;
       }
       header h1 {
         margin: 0;
@@ -63,8 +72,11 @@
         color: var(--ink-dim);
         line-height: 1.3;
       }
+      header p.hint {
+        display: none;
+      }
       .status {
-        margin-top: 0.2rem;
+        margin-top: 0.15rem;
         font-size: clamp(0.62rem, 2vw, 0.72rem);
         color: var(--ink-dim);
       }
@@ -75,33 +87,31 @@
         color: #ffd38a;
       }
       .pad-grid {
+        grid-column: 2;
         display: grid;
         grid-template-columns: 1fr 1fr 1fr;
-        /* 空の3行目を置かない（800x480 でキーが縦に伸びすぎるのを防ぐ） */
         grid-template-rows: 1fr 1fr;
         gap: var(--pad-gap);
-        width: min(100%, 18rem);
-        margin: 0 auto;
+        width: min(90vh, 54vw, 560px);
+        height: min(78vh, 400px);
         align-self: center;
-        justify-self: center;
+        justify-self: end;
+        margin: 0;
         min-height: 0;
-        aspect-ratio: 3 / 2;
-        max-height: 100%;
       }
       .key {
         border: 0;
-        border-radius: 0.7rem;
+        border-radius: 0.85rem;
         background: linear-gradient(180deg, #24936f, var(--key));
-        box-shadow: 0 0.22rem 0 var(--key-edge);
+        box-shadow: 0 0.28rem 0 var(--key-edge);
         color: var(--ink);
-        font-size: clamp(1.15rem, 5.5vmin, 1.85rem);
+        font-size: clamp(2rem, 11vmin, 3.2rem);
         font-weight: 800;
         cursor: pointer;
         display: grid;
         place-items: center;
         min-height: 0;
         min-width: 0;
-        /* フォーカスリングを持たせない（本体のスキャナ入力を奪い続けない） */
         outline: none;
       }
       .key:active,
@@ -126,91 +136,79 @@
         grid-row: 2;
       }
       .actions {
+        grid-column: 3;
         display: grid;
-        grid-template-columns: 1fr 1.35fr;
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr 1.2fr;
         gap: var(--pad-gap);
-        width: min(100%, 18rem);
-        margin: 0 auto;
+        width: min(52vh, 32vw, 300px);
+        height: min(78vh, 400px);
+        margin: 0;
+        align-self: center;
+        justify-self: start;
         min-height: 0;
       }
       .key-esc {
         background: linear-gradient(180deg, #d86a42, var(--esc));
-        box-shadow: 0 0.22rem 0 #6e2a12;
-        font-size: clamp(0.9rem, 3.5vmin, 1.2rem);
-        min-height: clamp(2.6rem, 12vmin, 3.4rem);
+        box-shadow: 0 0.28rem 0 #6e2a12;
+        font-size: clamp(1.5rem, 7.5vmin, 2.4rem);
+        min-height: 0;
+        height: 100%;
       }
       .key-enter {
         background: linear-gradient(180deg, #ffe08a, var(--enter));
         color: var(--enter-ink);
-        box-shadow: 0 0.22rem 0 #9a7a1e;
-        font-size: clamp(0.95rem, 3.8vmin, 1.25rem);
-        min-height: clamp(2.6rem, 12vmin, 3.4rem);
+        box-shadow: 0 0.28rem 0 #9a7a1e;
+        font-size: clamp(1.55rem, 7.8vmin, 2.5rem);
+        min-height: 0;
+        height: 100%;
       }
 
-      /*
-        800x480 など横長・低さの小型液晶向け。
-        左: 方向キー / 右: Esc・Enter。全体が 1 画面に収まる。
-      */
-      @media (max-height: 520px), (orientation: landscape) and (max-height: 640px) {
+      /* 縦長ウィンドウ（本体横ではなく単独プレビュー等）は上下積み */
+      @media (min-height: 560px) and (max-aspect-ratio: 3/4) {
         :root {
-          --pad-gap: 0.4rem;
+          --pad-gap: 0.55rem;
         }
-        /* 中央に寄せて左右の空きを減らし、D-pad と Esc/Enter を近くに */
         .pad {
-          grid-template-columns: 1fr auto auto 1fr;
-          grid-template-rows: auto minmax(0, 1fr);
-          column-gap: 0.5rem;
-          row-gap: 0.3rem;
-          padding: calc(0.3rem + var(--safe-t)) calc(0.4rem + var(--safe-r))
-            calc(0.35rem + var(--safe-b)) calc(0.4rem + var(--safe-l));
+          grid-template-columns: 1fr;
+          grid-template-rows: auto minmax(0, 1fr) auto;
+          gap: var(--pad-gap);
+          padding: calc(0.55rem + var(--safe-t)) calc(0.65rem + var(--safe-r))
+            calc(0.65rem + var(--safe-b)) calc(0.65rem + var(--safe-l));
         }
-        header {
-          grid-column: 1 / -1;
+        header,
+        .pad-grid,
+        .actions {
+          grid-column: 1;
         }
         header p.hint {
-          display: none;
+          display: block;
         }
         .pad-grid {
-          grid-column: 2;
-          width: min(46vh, 320px);
-          height: min(32vh, 220px);
-          max-width: none;
-          max-height: none;
-          aspect-ratio: auto;
+          width: min(100%, 34rem);
+          height: auto;
+          aspect-ratio: 3 / 2;
+          max-height: 100%;
+          justify-self: center;
           align-self: center;
-          justify-self: end;
-          margin: 0;
+          margin: 0 auto;
         }
         .actions {
-          grid-column: 3;
-          width: min(28vh, 200px);
-          height: min(32vh, 220px);
-          max-width: none;
-          margin: 0;
-          grid-template-columns: 1fr;
-          grid-template-rows: 1fr 1.2fr;
-          align-self: center;
-          justify-self: start;
+          width: min(100%, 34rem);
+          height: auto;
+          grid-template-columns: 1fr 1.35fr;
+          grid-template-rows: none;
+          justify-self: center;
+          margin: 0 auto;
+        }
+        .key {
+          font-size: clamp(1.6rem, 8vmin, 2.6rem);
         }
         .key-esc,
         .key-enter {
-          min-height: 0;
-          height: 100%;
-          font-size: clamp(1rem, 4.5vmin, 1.45rem);
-        }
-        .key {
-          font-size: clamp(1.2rem, 6.5vmin, 1.9rem);
-          border-radius: 0.65rem;
-        }
-      }
-
-      /* ごく低い画面ではヘッダーをさらに圧縮 */
-      @media (max-height: 420px) {
-        header h1 {
-          font-size: 0.85rem;
-        }
-        .status {
-          margin-top: 0.1rem;
+          height: auto;
+          min-height: clamp(4.2rem, 18vmin, 5.6rem);
+          font-size: clamp(1.2rem, 5vmin, 1.8rem);
         }
       }
     </style>
