@@ -1565,7 +1565,8 @@ button.choice.choice-btn strong {
   font-size: 0.9rem;
 }
 
-.proxy-client-id-label input {
+.proxy-client-id-label input,
+.proxy-client-id-label select {
   font: inherit;
   padding: 0.45rem 0.6rem;
   border-radius: 0.5rem;
