@@ -22,11 +22,16 @@ export YAHOO_CLIENT_ID=あなたのClientID
 $env:YAHOO_CLIENT_ID='あなたのClientID'
 #    Windows (cmd): set YAHOO_CLIENT_ID=あなたのClientID
 #    または: local_proxy/config.local.example.json をコピーして編集
-# 3) リポジトリルートで起動
+# 3) リポジトリルートで起動（certifi は Yahoo HTTPS の保険・Win/Pi 推奨）
 cd toy-cash-register   # 展開先に合わせて変更
-#    Mac/Linux/Pi: python3 -m local_proxy
-#    Windows:      python -m local_proxy
+#    Mac/Linux/Pi:
+python3 -m pip install -r local_proxy/requirements.txt
+python3 -m local_proxy
+#    Windows (PowerShell):
+python -m pip install -r local_proxy/requirements.txt
+python -m local_proxy
 # 4) ブラウザの管理メニューで「起動確認」→ 成功なら URL 保存＆外部DB補助 ON
+#    /health の certifi:true なら CA 束は準備済み
 # 既定: ${DEFAULT_LOCAL_PROXY_URL}
 `;
 
@@ -81,16 +86,20 @@ export function buildProxyStartCmd(
   const id = clientId.trim() || YAHOO_CLIENT_ID_PLACEHOLDER;
   if (os === "windows") {
     return `$env:YAHOO_CLIENT_ID='${escapePowerShellSingleQuoted(id)}'
+python -m pip install -r local_proxy/requirements.txt
 python -m local_proxy`;
   }
-  // Mac / Linux / Raspberry Pi OS は bash・zsh 向け
+  // Mac / Linux / Raspberry Pi OS は bash・zsh 向け（certifi は保険）
   return `export YAHOO_CLIENT_ID=${id}
+python3 -m pip install -r local_proxy/requirements.txt
 python3 -m local_proxy`;
 }
 
 export interface ProxyHealthResult {
   ok: boolean;
   yahoo?: boolean;
+  /** プロキシが certifi の CA 束を使っているか（古いプロキシは undefined） */
+  certifi?: boolean;
   checkedUrl: string;
   error?: string;
 }
@@ -117,13 +126,18 @@ export async function checkProxyHealth(
         error: `HTTP ${res.status}`,
       };
     }
-    const data = (await res.json()) as { ok?: boolean; yahoo?: boolean };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      yahoo?: boolean;
+      certifi?: boolean;
+    };
     if (!data.ok) {
       return { ok: false, checkedUrl, error: "応答が ok ではありません" };
     }
     return {
       ok: true,
       yahoo: Boolean(data.yahoo),
+      certifi: typeof data.certifi === "boolean" ? data.certifi : undefined,
       checkedUrl,
     };
   } catch (err) {
