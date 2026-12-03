@@ -25,7 +25,19 @@ export type PadFocusMainMessage = {
   t: number;
 };
 
-export type PadMessage = PadKeyMessage | PadFocusMainMessage;
+/**
+ * パッドウィンドウに届いた HID（手打ち／スキャナ）を本体へ中継する。
+ * マルチディスプレイでは opener.focus() が効かず、入力がパッドに吸われるため。
+ */
+export type PadHidMessage = {
+  v: 1;
+  type: "hid";
+  /** "0"–"9" または "Backspace" */
+  key: string;
+  t: number;
+};
+
+export type PadMessage = PadKeyMessage | PadFocusMainMessage | PadHidMessage;
 
 const PAD_KEYS = new Set<string>([
   "ArrowUp",
@@ -40,6 +52,10 @@ export function isPadKey(key: string): key is PadKey {
   return PAD_KEYS.has(key);
 }
 
+export function isPadHidKey(key: string): boolean {
+  return key === "Backspace" || /^\d$/.test(key);
+}
+
 export function padHref(): string {
   const base = import.meta.env.BASE_URL || "/";
   return `${base}pad.html`;
@@ -51,6 +67,16 @@ function parsePadMessage(raw: unknown): PadMessage | null {
   if (m.v !== 1 || typeof m.type !== "string") return null;
   if (m.type === "pad-focus-main") {
     return { v: 1, type: "pad-focus-main", t: Number(m.t) || Date.now() };
+  }
+  if (m.type === "hid") {
+    const hid = m as Partial<PadHidMessage>;
+    if (typeof hid.key !== "string" || !isPadHidKey(hid.key)) return null;
+    return {
+      v: 1,
+      type: "hid",
+      key: hid.key,
+      t: Number(hid.t) || Date.now(),
+    };
   }
   if (m.type === "key") {
     const keyMsg = m as Partial<PadKeyMessage>;
@@ -69,10 +95,12 @@ export type PadSubscriptionHandlers = {
   onKey: (key: PadKey) => void;
   /** パッドが本体へフォーカス返却を求めたとき */
   onFocusMain?: () => void;
+  /** パッド側で受けた数字／Backspace */
+  onHid?: (key: string) => void;
 };
 
 /**
- * 本体側: パッドからのキー／フォーカス返却要求を受け取る。
+ * 本体側: パッドからのキー／HID／フォーカス返却要求を受け取る。
  * BroadcastChannel 優先。未対応／失敗時は localStorage イベントへフォールバック。
  */
 export function subscribePadKeys(
@@ -86,6 +114,7 @@ export function subscribePadKeys(
   /** BroadcastChannel と postMessage / storage の二重配信を抑止 */
   let lastKeyT = 0;
   let lastFocusT = 0;
+  let lastHidT = 0;
   let channel: BroadcastChannel | null = null;
 
   const deliver = (msg: PadMessage) => {
@@ -93,6 +122,12 @@ export function subscribePadKeys(
       if (msg.t <= lastFocusT) return;
       lastFocusT = msg.t;
       handlers.onFocusMain?.();
+      return;
+    }
+    if (msg.type === "hid") {
+      if (msg.t <= lastHidT) return;
+      lastHidT = msg.t;
+      handlers.onHid?.(msg.key);
       return;
     }
     if (msg.t <= lastKeyT) return;
