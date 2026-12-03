@@ -132,6 +132,8 @@ type ProxyHealthUi = {
   checkedAt: string | null;
   checkedUrl: string | null;
   yahoo: boolean | null;
+  /** certifi CA 束を使っているか（未対応プロキシは null） */
+  certifi: boolean | null;
   error: string | null;
 };
 
@@ -171,6 +173,7 @@ const state: AppState = {
     checkedAt: null,
     checkedUrl: null,
     yahoo: null,
+    certifi: null,
     error: null,
   },
 };
@@ -1518,6 +1521,17 @@ function renderProxyHealthCard(): string {
     yahooLine = `<div>Yahoo (/health): ${yahooLabel}</div>`;
   }
 
+  let certifiLine = "";
+  if (h.status === "ok" || h.certifi != null) {
+    const certifiLabel =
+      h.certifi === true
+        ? "利用中（Yahoo HTTPS 保険OK）"
+        : h.certifi === false
+          ? "未導入（Win/Pi は pip install -r local_proxy/requirements.txt 推奨）"
+          : "—（古いプロキシ）";
+    certifiLine = `<div>CA束 certifi: ${certifiLabel}</div>`;
+  }
+
   const urlLine = h.checkedUrl
     ? `<div class="proxy-status-url">確認先: <code>${escapeHtml(h.checkedUrl)}</code></div>`
     : "";
@@ -1537,6 +1551,7 @@ function renderProxyHealthCard(): string {
     <div class="proxy-status-head">${badge}</div>
     ${timeLine}
     ${yahooLine}
+    ${certifiLine}
     ${urlLine}
     ${errLine}
     ${notice}
@@ -2512,15 +2527,20 @@ function wireProxyGuideUi(): void {
       const checkedAt = new Date().toISOString();
       if (result.ok) {
         applyLocalProxySettings(result.checkedUrl);
+        const certifi =
+          typeof result.certifi === "boolean" ? result.certifi : null;
         state.proxyHealth = {
           status: "ok",
           checkedAt,
           checkedUrl: result.checkedUrl,
           yahoo: Boolean(result.yahoo),
+          certifi,
           error: null,
         };
         state.proxyGuideMessage =
-          "宅内API URL を保存し、外部DB補助を ON にしました。";
+          result.yahoo && certifi === false
+            ? "接続OK。Yahoo 利用時は certifi 未導入のため、Win/Pi では pip install -r local_proxy/requirements.txt 後に再起動を推奨します。"
+            : "宅内API URL を保存し、外部DB補助を ON にしました。";
         state.statusNote = "プロキシに接続しました";
         withSound(playSuccess);
       } else {
@@ -2529,10 +2549,11 @@ function wireProxyGuideUi(): void {
           checkedAt,
           checkedUrl: result.checkedUrl,
           yahoo: null,
+          certifi: null,
           error: result.error ?? "接続できませんでした",
         };
         state.proxyGuideMessage =
-          "ターミナルで python3 -m local_proxy を起動してから再試行してください。";
+          "ターミナルで起動コマンド（pip install 含む）を実行してから再試行してください。";
         withSound(playError);
       }
       render();
