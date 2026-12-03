@@ -17,5 +17,5 @@ This is a **private personal project** (not a QST-* work repo). Work runs on thi
 - Optimize for unattended progress: finish a requested task far enough that the user can review/merge without touching this PC's terminal.
 - Prefer small reviewable PRs over long-lived local-only changes.
 - When blocked by something that needs the user at the machine (interactive login, hardware 2FA, local GUI approval), say so clearly and pause that path.
-- Keep chat updates actionable for someone reading on phone/web: what changed, how to verify, PR link, and any decision needed.
+- チャット報告は日本語で、スマホ／Web でも追える短さにする（変更内容・確認方法・PR リンク・判断が必要な点）。
 - Treat this local repo as the active workspace (formerly cloud/VM-based) unless the user says otherwise.
