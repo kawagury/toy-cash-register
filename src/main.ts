@@ -187,6 +187,8 @@ const adminScrollByTab: Record<AdminTab, AdminScrollPos> = {
 };
 
 let errorTimer: number | null = null;
+/** bumpFlash 解除用（エラー画面の再マウント二重表示を防ぐ） */
+let flashTimer: number | null = null;
 let scanTimer: number | null = null;
 let staffCallTimer: number | null = null;
 let hiddenInput: HTMLInputElement | null = null;
@@ -347,8 +349,12 @@ function setScreen(screen: Screen): void {
 function bumpFlash(kind: "ok" | "error"): void {
   state.flash = kind;
   render();
-  window.setTimeout(() => {
+  if (flashTimer) window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => {
+    flashTimer = null;
     state.flash = null;
+    // エラーオーバーレイ表示中に remount すると入場アニメが再走して二重に見える
+    if (state.screen.id === "error") return;
     render();
   }, 450);
 }
@@ -792,7 +798,13 @@ function handleProductScan(raw: string): void {
           ? "このバーコードは読み取れませんでした（桁数が違います）"
           : "このバーコードは読み取れませんでした";
     withSound(playError);
-    bumpFlash("error");
+    // エラー専用オーバーレイがあるので bumpFlash は使わない
+    // （flash 解除の remount でダイアログが二度動いて見える）
+    if (flashTimer) {
+      window.clearTimeout(flashTimer);
+      flashTimer = null;
+    }
+    state.flash = null;
     if (errorTimer) window.clearTimeout(errorTimer);
     setScreen({ id: "error", message });
     errorTimer = window.setTimeout(() => {
