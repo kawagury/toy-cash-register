@@ -45,6 +45,7 @@ export function verifyCheckDigit(code: string): boolean {
 
 /**
  * 入力を正規化して検証する。
+ * - GTIN-14（先頭0＋EAN-13）は13桁へ揃える
  * - 先頭ゼロの揺れを揃える（UPC-A 12桁はそのまま、EAN-13 は13桁）
  * - ISBN-10（末尾 X 可・ハイフン可）は ISBN-13（978…）へ変換
  * - 978/979 の13桁は書籍 ISBN として kind=isbn13
@@ -71,6 +72,11 @@ export function normalizeAndValidate(input: string): BarcodeResult {
   }
 
   let normalized = cleaned;
+
+  // GTIN-14（先頭0＋EAN-13）→ 13桁へ。Amazon 表記や一部スキャナで来る
+  if (normalized.length === 14 && normalized.startsWith("0")) {
+    normalized = normalized.slice(1);
+  }
 
   // UPC-A (12) → そのまま。EAN-8 (8) / EAN-13 (13) もそのまま。
   // 11桁は UPC-A の先頭ゼロ落ちとみなしてゼロパディング。

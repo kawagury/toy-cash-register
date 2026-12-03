@@ -2284,14 +2284,15 @@ function wireScanInput(): void {
     }
   };
   // Enter なし機種向けの自動確定は誤爆しやすいので行わない。
-  // 長時間放置された未確定入力だけクリアする。
+  // 放置された未確定入力だけクリアする。
+  // 手打ちは桁の間で考え込むことがあるので短すぎると途中消去→桁数違いになる。
   hiddenInput.oninput = () => {
     if (scanTimer) window.clearTimeout(scanTimer);
     scanTimer = window.setTimeout(() => {
       if (hiddenInput && document.activeElement === hiddenInput) {
         hiddenInput.value = "";
       }
-    }, 1500);
+    }, 12_000);
   };
 }
 

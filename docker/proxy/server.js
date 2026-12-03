@@ -28,6 +28,13 @@ const ESTIMATED_PRICE_YEN = Math.max(
 
 const JAN_RE = /^\d{8}$|^\d{12}$|^\d{13}$/;
 
+/** 数字だけ残し、GTIN-14（先頭0）は EAN-13 へ揃える */
+function normalizeJanDigits(raw) {
+  const jan = String(raw || "").replace(/\D/g, "");
+  if (jan.length === 14 && jan.startsWith("0")) return jan.slice(1);
+  return jan;
+}
+
 function sendJson(res, status, body) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -295,7 +302,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/api/lookup") {
-    const jan = (url.searchParams.get("jan") || "").replace(/\D/g, "");
+    const jan = normalizeJanDigits(url.searchParams.get("jan") || "");
     if (!JAN_RE.test(jan)) {
       sendJson(res, 400, { error: "invalid_jan" });
       return;
