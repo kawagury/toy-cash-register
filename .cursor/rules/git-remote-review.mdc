@@ -12,7 +12,7 @@ When a coding task is complete (or the user asks to wrap up):
 - Do run `git commit` and `git push` on the feature branch.
 - Create or update a PR with `gh` when appropriate, and return the PR URL.
 - Do **not** merge the PR, push directly to main/master, force-push, amend others' commits, or change git config unless the user explicitly asks.
-- Prefer a concise commit message focused on why; follow the repo's recent commit style.
+- コミットメッセージは日本語で簡潔に「なぜ」を書く（リポジトリの最近のスタイルに合わせる）。
 - Never commit secrets (`.env`, credentials, etc.).
 - If commit/push/PR cannot finish (auth, conflicts, hooks), stop and report the exact blocker and next step for the user online.
 
