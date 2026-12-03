@@ -4,13 +4,14 @@
 `docker/proxy` と **同じ HTTP API** なので、レジ設定の「宅内APIのURL」はそのまま使えます。
 
 依存は **Python 3.10+**。ロジック本体は標準ライブラリのみ。  
-**Windows では** Yahoo API の TLS 検証に失敗しやすいので、次を推奨します。
+**Windows / Raspberry Pi** では Yahoo API の TLS 検証トラブル保険として、次を推奨します（Mac/Linux でも同様で問題ありません）。
 
 ```bash
-pip install -r local_proxy/requirements.txt
+python3 -m pip install -r local_proxy/requirements.txt
+# Windows 例: python -m pip install -r local_proxy/requirements.txt
 ```
 
-（`certifi` のみ。未導入でも起動はできますが、Yahoo が SSL エラーで空振り→404 に見えることがあります）
+（`certifi` のみ。未導入でも起動はできますが、Yahoo が SSL エラーで空振り→404 に見えることがあります。管理画面の起動確認で `certifi` を表示します）
 
 ## 起動
 
