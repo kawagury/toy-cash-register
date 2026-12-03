@@ -385,6 +385,10 @@ function screenNavKey(): string {
   if (s.id === "confirm-abort") return `confirm-abort`;
   if (s.id === "staff-call") return `staff-call`;
   if (s.id === "remove-line") return `remove-line`;
+  // 空↔商品ありでお会計の enabled が変わるので、初期枠を取り直す
+  if (s.id === "register") {
+    return state.cart.lines.length === 0 ? "register:empty" : "register:ready";
+  }
   return s.id;
 }
 
@@ -442,7 +446,10 @@ function preferredForwardNavIndex(targets: HTMLElement[]): number {
   if (primary >= 0) return primary;
 
   const nonAbort = find(
-    (el) => el.id !== "btn-abort" && el.id !== "btn-open-pad",
+    (el) =>
+      el.id !== "btn-abort" &&
+      el.id !== "btn-open-pad" &&
+      el.id !== "btn-staff-call",
   );
   if (nonAbort >= 0) return nonAbort;
   return 0;
