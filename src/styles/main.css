@@ -902,6 +902,47 @@ ruby.rb rp {
   font-size: 1.15rem;
 }
 
+/* 手打ち／パッド入力中の JAN ミラー（空なら hidden） */
+.scan-buffer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.15rem;
+  padding-top: 0.2rem;
+  border-top: 1px dashed rgba(26, 107, 82, 0.28);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.scan-buffer[hidden] {
+  display: none;
+}
+
+.scan-buffer-label {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.scan-buffer-value {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: clamp(1.05rem, 3.8vw, 1.45rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: transparent;
+  padding: 0;
+}
+
+.scan-buffer-digits {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(61, 95, 84, 0.75);
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
