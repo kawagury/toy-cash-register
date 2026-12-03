@@ -475,6 +475,47 @@ function reclaimFocusFromPad(): void {
   focusScan();
 }
 
+/** パッド経由の手打ち／スキャナ数字を本体バッファへ反映 */
+function bumpScanIdleClear(): void {
+  if (scanTimer) window.clearTimeout(scanTimer);
+  scanTimer = window.setTimeout(() => {
+    if (hiddenInput && document.activeElement === hiddenInput) {
+      hiddenInput.value = "";
+    }
+  }, 12_000);
+}
+
+function handlePadHid(key: string): void {
+  void unlockAudio();
+  if (isAdminScreen()) return;
+
+  // 現金お預かり入力中は tender へ
+  if (state.screen.id === "cash" && state.screen.change === null) {
+    if (key === "Backspace") {
+      cashBackspace();
+    } else if (/^\d$/.test(key)) {
+      appendCashDigits(key);
+    }
+    reclaimFocusFromPad();
+    return;
+  }
+
+  // レジ等: 隠しスキャナ入力へ積む（パッドにフォーカスが残っていても手打ち可）
+  if (!hiddenInput) {
+    focusScan();
+  }
+  if (!hiddenInput) return;
+  if (key === "Backspace") {
+    hiddenInput.value = hiddenInput.value.slice(0, -1);
+  } else if (/^\d$/.test(key)) {
+    hiddenInput.value += key;
+  } else {
+    return;
+  }
+  bumpScanIdleClear();
+  reclaimFocusFromPad();
+}
+
 function handlePadKey(key: PadKey): void {
   void unlockAudio();
   // キー処理の前後で本体へフォーカスを戻し、HID スキャナがパッドに吸われないようにする
@@ -485,6 +526,14 @@ function handlePadKey(key: PadKey): void {
     return;
   }
   if (key === "Enter") {
+    // パッド Enter でもスキャナ／手打ちバッファを優先して確定する
+    const buffered = hiddenInput?.value.trim() ?? "";
+    if (buffered) {
+      if (hiddenInput) hiddenInput.value = "";
+      onScanLine(buffered);
+      reclaimFocusFromPad();
+      return;
+    }
     handleEnterAction();
     reclaimFocusFromPad();
     return;
@@ -506,7 +555,7 @@ function openControlPad(): void {
   // 管理画面のステータスだけ更新したい場合もあるが、簡易に render
   if (state.screen.id === "admin") {
     state.proxyGuideMessage =
-      "操作パッドを別ウィンドウで開きました。タッチ後は本体へフォーカスを戻します（スキャナ用）。";
+      "操作パッドを別ウィンドウで開きました。数字キーはパッド側でも本体へ転送されます。";
   }
   render();
   // 開いた直後にパッドへフォーカスが奪われても本体へ戻す
@@ -1671,7 +1720,7 @@ function renderSettingsTab(): string {
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
       <h3 id="pad-guide-title">操作パッド（小型液晶）</h3>
-      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。別ウィンドウで方向キー／Enter／Esc の簡易パッドを開き、BroadcastChannel で本体のハイライト枠ナビと連携します。横長では左右分割。タッチのたびに本体へフォーカスを戻し、HID スキャナがパッド側に吸われないようにします。</p>
+      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。方向キー／Enter／Esc に加え、パッドにフォーカスが残っていても数字・Backspace・スキャナ入力を本体へ転送します（マルチディスプレイ対策）。</p>
       <div class="admin-actions">
         <button type="button" class="btn primary" id="btn-open-pad" data-nav="open-pad">パッドを開く</button>
       </div>
@@ -2645,6 +2694,9 @@ async function boot(): Promise<void> {
     },
     onFocusMain: () => {
       reclaimFocusFromPad();
+    },
+    onHid: (key) => {
+      handlePadHid(key);
     },
   });
 
