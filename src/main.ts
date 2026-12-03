@@ -113,8 +113,8 @@ type Screen =
       phase: "ready" | "processing" | "done";
       qrDataUrl: string | null;
     }
-  /** 決済後のお礼（タイムアウト／スキャンで待受へ） */
-  | { id: "thanks" }
+  /** 決済後のお礼（タイムアウト／スキャンで待受へ）。現金時のみ change を載せる */
+  | { id: "thanks"; change?: number }
   | { id: "admin"; tab: AdminTab }
   | { id: "confirm-clear" }
   | { id: "confirm-abort"; resume: Screen }
@@ -301,6 +301,28 @@ function tryPatchAdmin(): boolean {
   applyAdminScroll(adminScrollByTab[nextTab]);
   restoreAdminFocus(focusSelector, tabChanged);
   syncNavHighlight();
+  return true;
+}
+
+/**
+ * 現金のお預かり入力中はシェル／オーバーレイを壊さず金額だけ更新する。
+ * 全 remount + fade-in/rise-in の再走によるちらつきを抑止。
+ */
+function tryPatchCashTender(): boolean {
+  if (state.screen.id !== "cash" || state.screen.change !== null) return false;
+  const tenderEl = root.querySelector(".tender-display");
+  const azukariEl = root.querySelector("[data-cash-azukari]");
+  if (!tenderEl || !azukariEl) return false;
+
+  const tenderStr = state.screen.tender;
+  const tenderNum = tenderStr ? Number(tenderStr) : 0;
+  tenderEl.textContent = tenderStr || "0";
+  azukariEl.textContent = tenderStr ? formatYen(tenderNum) : "—";
+
+  const brandSmall = root.querySelector(".brand small");
+  if (brandSmall) brandSmall.textContent = state.statusNote;
+
+  root.querySelector(".overlay")?.classList.add("is-settled");
   return true;
 }
 
@@ -500,8 +522,8 @@ function goIdle(): void {
   focusScan();
 }
 
-/** 決済完了後のお礼画面。数秒で待受、スキャンでも即待受へ。 */
-function goThanks(): void {
+/** 決済完了後のお礼画面。数秒で待受、スキャンでも即待受へ。現金時はおつりを同画面に載せる。 */
+function goThanks(opts?: { change?: number }): void {
   checkoutEpoch += 1;
   const epoch = checkoutEpoch;
   stopStaffCallLoop();
@@ -519,7 +541,10 @@ function goThanks(): void {
   state.masterMessage = "";
   state.flash = null;
   state.statusNote = "ありがとうございました";
-  state.screen = { id: "thanks" };
+  state.screen =
+    opts?.change !== undefined
+      ? { id: "thanks", change: opts.change }
+      : { id: "thanks" };
   render();
   focusScan();
   window.setTimeout(() => {
@@ -1164,7 +1189,6 @@ function confirmCash(): void {
     return;
   }
   const change = tenderNum - total;
-  const epoch = ++checkoutEpoch;
   const totals = cartTotals(state.cart);
   const cartSnapshot = state.cart.lines.map((l) => ({ ...l }));
   recordPayment({
@@ -1175,22 +1199,10 @@ function confirmCash(): void {
     tender: tenderNum,
     change,
   });
-  // おつり表示時点でカートは清算済みにする（遅延クリアが次の取引を消さない）
-  state.cart = clearCart();
-  state.lastProduct = null;
-  state.memberId = null;
-  setScreen({
-    id: "cash",
-    tender: String(tenderNum),
-    change,
-    total,
-  });
   withSound(playCheckout);
   speak(`おつりは ${change} 円です`, state.settings.speechEnabled);
-  window.setTimeout(() => {
-    if (epoch !== checkoutEpoch) return;
-    if (state.screen.id === "cash") goThanks();
-  }, 2200);
+  // おつりはありがとう画面に統合（中間オーバーレイは出さない）
+  goThanks({ change });
 }
 
 function onScanLine(text: string): void {
@@ -1303,23 +1315,12 @@ function onKeyDown(e: KeyboardEvent): void {
     }
     if (/^\d$/.test(e.key)) {
       e.preventDefault();
-      const tender = (state.screen.tender + e.key).slice(0, 8);
-      setScreen({
-        id: "cash",
-        tender,
-        change: null,
-        total: state.screen.total,
-      });
+      appendCashDigits(e.key);
       return;
     }
     if (e.key === "Backspace") {
       e.preventDefault();
-      setScreen({
-        id: "cash",
-        tender: state.screen.tender.slice(0, -1),
-        change: null,
-        total: state.screen.total,
-      });
+      cashBackspace();
       return;
     }
   }
@@ -1770,12 +1771,17 @@ function renderWelcome(): void {
         <p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>
       </div>`;
   } else if (s.id === "thanks") {
+    const changeBlock =
+      s.change !== undefined
+        ? `<p class="thanks-change"><span>${R.otsuri()}</span><strong>${formatYen(s.change)}</strong></p>`
+        : "";
     body = `<div class="welcome-panel thanks-panel viewport-center-panel">
         <div class="thanks-burst" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
         <div class="thanks-seal" aria-hidden="true"></div>
         <h1 class="thanks-title">${R.arigatou()}</h1>
+        ${changeBlock}
         <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも${R.susumu()}</p>
         <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>
       </div>`;
@@ -1894,11 +1900,16 @@ function renderOverlay(): string {
 
   if (s.id === "cash") {
     const tender = s.tender ? Number(s.tender) : 0;
-    return `<div class="overlay"><div class="panel">
+    // 入力中の再描画（不足エラー等）では入場アニメを止める
+    const settledClass =
+      s.change === null && root.querySelector(".tender-display")
+        ? " is-settled"
+        : "";
+    return `<div class="overlay${settledClass}"><div class="panel">
       <h2>${R.genkin()}</h2>
       <div class="cash-math">
         <div class="row"><span>${R.goukei()}</span><strong>${formatYen(s.total)}</strong></div>
-        <div class="row"><span>${R.azukari()}</span><strong>${s.tender ? formatYen(tender) : "—"}</strong></div>
+        <div class="row"><span>${R.azukari()}</span><strong data-cash-azukari>${s.tender ? formatYen(tender) : "—"}</strong></div>
         ${
           s.change !== null
             ? `<div class="row change"><span>${R.otsuri()}</span><span>${formatYen(s.change)}</span></div>`
@@ -1995,6 +2006,8 @@ function renderOverlay(): string {
 function render(): void {
   // 管理メニュー内の操作では全画面 remount を避け、ちらつき・フォーカスロスト・スクロールジャンプを抑止
   if (tryPatchAdmin()) return;
+  // 現金お預かりの数字入力も同様に部分更新（overlay 入場アニメの再走を防ぐ）
+  if (tryPatchCashTender()) return;
   if (isWelcomeScreen()) {
     renderWelcome();
     return;
