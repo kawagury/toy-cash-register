@@ -7,6 +7,11 @@ import {
 } from "./isbn";
 import type { AppSettings } from "./settings";
 
+/** プロキシは桁揺れ・Yahoo二段・リトライで長くなり得る */
+const PROXY_LOOKUP_TIMEOUT_MS = 25_000;
+/** ブラウザ直の外部 API */
+const DIRECT_LOOKUP_TIMEOUT_MS = 8_000;
+
 export type EnrichSource =
   | "openfoodfacts"
   | "yahoo"
@@ -17,6 +22,8 @@ export interface EnrichResult {
   name?: string;
   price?: number;
   source?: EnrichSource;
+  /** プロキシが価格を仮埋めしたとき true */
+  priceEstimated?: boolean;
 }
 
 /**
@@ -75,18 +82,26 @@ async function fetchViaProxy(
     url.searchParams.set("jan", jan);
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(PROXY_LOOKUP_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
       name?: string;
       price?: number;
       source?: EnrichSource;
+      priceEstimated?: boolean;
     };
+    const price =
+      typeof data.price === "number" && data.price > 0
+        ? Math.round(data.price)
+        : undefined;
+    // 名前または価格のどちらかがあれば適用（仮価格含む）
+    if (!data.name && price == null) return null;
     return {
       name: data.name,
-      price: data.price,
+      price,
       source: data.source,
+      priceEstimated: Boolean(data.priceEstimated),
     };
   } catch {
     return null;
@@ -99,7 +114,7 @@ async function fetchOpenFoodFacts(jan: string): Promise<EnrichResult | null> {
       `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(jan)}.json`,
       {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(DIRECT_LOOKUP_TIMEOUT_MS),
       },
     );
     if (!res.ok) return null;
@@ -150,7 +165,7 @@ async function fetchOpenLibrary(isbn: string): Promise<EnrichResult | null> {
     url.searchParams.set("limit", "1");
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(DIRECT_LOOKUP_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -174,7 +189,7 @@ async function fetchGoogleBooks(isbn: string): Promise<EnrichResult | null> {
     url.searchParams.set("maxResults", "1");
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(DIRECT_LOOKUP_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {

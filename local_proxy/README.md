@@ -51,9 +51,19 @@ python -m local_proxy --config /path/to/config.local.json --no-prompt
 
 - `GET /` → 案内 JSON（`ok: true`）。ブラウザでベース URL を開いた確認用
 - `GET /health` → `{"ok":true,"yahoo":true|false,"books":true}`（管理メニューの起動確認）
-- `GET /api/lookup?jan=4901234567894` → Yahoo（任意）→ ISBN なら Open Library／Google Books → それ以外は OFF
-- 例: `?jan=9784101001517` → `{"name":"...","source":"openlibrary"}` など（キー不要）
+- `GET /api/lookup?jan=4901234567894` → Yahoo（任意・`jan_code`→`query`・桁揺れ・タイムアウト時リトライ）→ ISBN なら Open Library／Google Books → それ以外は OFF
+- 価格が取れないヒットは既定 **100 円** を埋め `priceEstimated: true`（`ESTIMATED_PRICE_YEN` で変更可）
+- 例: `?jan=9784101001517` → `{"name":"...","price":100,"priceEstimated":true,"source":"openlibrary"}` など（キー不要）
 - **lookup の 404** は「その JAN の商品が見つからない」ときです。プロキシ起動失敗ではありません（アプリ側は仮商品のまま続行し、必要ならブラウザ直の ISBN／OFF へフォールバック）
+
+## 環境変数（任意）
+
+| 変数 | 既定 | 意味 |
+| --- | --- | --- |
+| `YAHOO_CLIENT_ID` | （空） | Yahoo 商品検索用 Client ID |
+| `LOOKUP_TIMEOUT_SEC` | `8` | 外部 API 1 回あたりの待ち秒 |
+| `YAHOO_TIMEOUT_SEC` | （LOOKUP と同じ） | Yahoo だけ別タイムアウトにしたいとき |
+| `ESTIMATED_PRICE_YEN` | `100` | 名前のみヒット時の仮価格 |
 
 ## 秘密情報
 
