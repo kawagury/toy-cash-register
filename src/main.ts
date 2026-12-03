@@ -390,14 +390,16 @@ function syncNavHighlight(resetIfScreenChanged = true): void {
   const key = screenNavKey();
   if (resetIfScreenChanged && key !== navScreenKey) {
     navScreenKey = key;
-    navIndex = 0;
+    // ありがとう画面は操作ボタンが「パッドを開く」中心になりやすいので、
+    // 入場時はハイライトなし（矢印で初めて付ける）
+    navIndex = state.screen.id === "thanks" ? -1 : 0;
   } else {
     navScreenKey = key;
   }
   const apply = (): void => {
     const targets = collectNavTargets(root);
-    if (targets.length === 0) {
-      navIndex = 0;
+    if (targets.length === 0 || navIndex < 0) {
+      if (targets.length === 0) navIndex = 0;
       clearNavHighlight(root);
       return;
     }
@@ -412,6 +414,13 @@ function syncNavHighlight(resetIfScreenChanged = true): void {
 function moveHighlight(dir: ReturnType<typeof padKeyToDir>): void {
   const targets = collectNavTargets(root);
   if (targets.length === 0) return;
+  // 未選択（-1）からの初回矢印は先頭へ
+  if (navIndex < 0) {
+    navIndex = 0;
+    applyNavHighlightClass(targets, navIndex);
+    focusScan();
+    return;
+  }
   navIndex = moveNavIndex(targets, navIndex, dir);
   applyNavHighlightClass(targets, navIndex);
   focusScan();
@@ -419,6 +428,7 @@ function moveHighlight(dir: ReturnType<typeof padKeyToDir>): void {
 
 /** ハイライト中の操作を実行。対象が無ければ false */
 function activateHighlighted(): boolean {
+  if (navIndex < 0) return false;
   const targets = collectNavTargets(root);
   if (targets.length === 0) return false;
   if (navIndex >= targets.length) navIndex = 0;
