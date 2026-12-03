@@ -22,9 +22,14 @@ export YAHOO_CLIENT_ID=あなたのClientID
 $env:YAHOO_CLIENT_ID='あなたのClientID'
 #    Windows (cmd): set YAHOO_CLIENT_ID=あなたのClientID
 #    または: local_proxy/config.local.example.json をコピーして編集
-# 3) リポジトリルートで起動（certifi は Yahoo HTTPS の保険・Win/Pi 推奨）
+# 3) リポジトリルートで起動（certifi は Yahoo HTTPS の保険）
 cd toy-cash-register   # 展開先に合わせて変更
-#    Mac/Linux/Pi:
+#    Raspberry Pi OS / Debian系 Linux（PEP 668: システムの pip 禁止 → venv）:
+#    初回のみ: sudo apt install -y python3-venv python3-pip
+python3 -m venv .venv-proxy
+.venv-proxy/bin/pip install -r local_proxy/requirements.txt
+.venv-proxy/bin/python -m local_proxy
+#    Mac:
 python3 -m pip install -r local_proxy/requirements.txt
 python3 -m local_proxy
 #    Windows (PowerShell):
@@ -89,7 +94,15 @@ export function buildProxyStartCmd(
 python -m pip install -r local_proxy/requirements.txt
 python -m local_proxy`;
   }
-  // Mac / Linux / Raspberry Pi OS は bash・zsh 向け（certifi は保険）
+  // Raspberry Pi OS / Debian 系は PEP 668 でシステム pip 禁止 → venv
+  if (os === "raspios" || os === "linux") {
+    return `# 初回のみ必要なら: sudo apt install -y python3-venv python3-pip
+export YAHOO_CLIENT_ID=${id}
+python3 -m venv .venv-proxy
+.venv-proxy/bin/pip install -r local_proxy/requirements.txt
+.venv-proxy/bin/python -m local_proxy`;
+  }
+  // Mac（bash・zsh）
   return `export YAHOO_CLIENT_ID=${id}
 python3 -m pip install -r local_proxy/requirements.txt
 python3 -m local_proxy`;
