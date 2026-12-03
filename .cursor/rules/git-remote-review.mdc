@@ -1,0 +1,19 @@
+---
+description: Private project — agent commits, pushes, and opens PRs for online merge
+alwaysApply: true
+---
+
+# Git commit / push for remote review
+
+In **this repository**, the agent executes git commit/push (unlike QST-* work repos).
+
+When a coding task is complete (or the user asks to wrap up):
+
+- Do run `git commit` and `git push` on the feature branch.
+- Create or update a PR with `gh` when appropriate, and return the PR URL.
+- Do **not** merge the PR, push directly to main/master, force-push, amend others' commits, or change git config unless the user explicitly asks.
+- Prefer a concise commit message focused on why; follow the repo's recent commit style.
+- Never commit secrets (`.env`, credentials, etc.).
+- If commit/push/PR cannot finish (auth, conflicts, hooks), stop and report the exact blocker and next step for the user online.
+
+Only skip commit/push when the user explicitly says not to, or the change is exploratory and they asked to keep it local.
