@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ToyCashRegister ローカル lookup プロキシ（標準ライブラリのみ）
+ToyCashRegister ローカル lookup プロキシ
 
 docker/proxy と同 API:
   GET /health
@@ -14,6 +14,11 @@ docker/proxy と同 API:
   3. 非 ISBN なら Open Food Facts
   価格が取れない場合は仮価格（既定 100 円・priceEstimated）
 
+依存:
+  - 本体は標準ライブラリのみ
+  - Windows では Yahoo API の TLS 検証に失敗しやすいため、
+    `pip install certifi`（local_proxy/requirements.txt）を推奨
+
 Client ID の優先順位:
   1. 環境変数 YAHOO_CLIENT_ID
   2. ローカル設定ファイル（既定: local_proxy/config.local.json ※gitignore）
@@ -25,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -51,6 +57,43 @@ CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 YahooMode = Literal["jan_code", "query"]
 
 _yahoo_client_id = ""
+_ssl_warned = False
+_using_certifi = False
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """HTTPS 用コンテキスト。可能なら certifi の CA 束を使う（Windows 向け）。"""
+    global _using_certifi
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        _using_certifi = True
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        _using_certifi = False
+        return ssl.create_default_context()
+
+
+_SSL_CONTEXT = _ssl_context()
+
+
+def _warn_ssl_once(exc: BaseException) -> None:
+    """Yahoo 等が SSL で落ちたとき、404 と誤認されないよう一度だけ案内する。"""
+    global _ssl_warned
+    if _ssl_warned:
+        return
+    text = f"{type(exc).__name__}: {exc}"
+    if "CERTIFICATE" not in text.upper() and "SSL" not in text.upper():
+        return
+    _ssl_warned = True
+    print(
+        "[tcr-proxy] SSL 証明書の検証に失敗しました。"
+        " Yahoo 問い合わせが空振り（404）になります。"
+        " Windows では次を実行してプロキシを再起動してください:"
+        " pip install certifi",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _load_config_file(path: Path) -> dict[str, Any]:
@@ -112,7 +155,7 @@ def _http_get_json(url: str, timeout: float) -> Any | None:
     """成功時は JSON。タイムアウトは TimeoutError、その他失敗は None。"""
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as res:
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as res:
             if res.status != 200:
                 return None
             return json.loads(res.read().decode("utf-8"))
@@ -128,6 +171,9 @@ def _http_get_json(url: str, timeout: float) -> Any | None:
         # Python によっては socket.timeout
         if exc.__class__.__name__ == "timeout" or "timed out" in str(exc).lower():
             raise TimeoutError from exc
+        _warn_ssl_once(exc)
+        if isinstance(cause, BaseException):
+            _warn_ssl_once(cause)
         return None
 
 
@@ -391,7 +437,7 @@ def handle_lookup(jan: str, client_id: str) -> dict[str, Any] | None:
 
 
 class ProxyHandler(BaseHTTPRequestHandler):
-    server_version = "TcrLocalProxy/0.8"
+    server_version = "TcrLocalProxy/0.9"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -444,6 +490,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "yahoo": bool(_yahoo_client_id),
                     "books": True,
+                    "certifi": _using_certifi,
                 },
             )
             return
@@ -496,7 +543,8 @@ def main(argv: list[str] | None = None) -> None:
                 "Usage: python -m local_proxy [--host HOST] [--port PORT] "
                 "[--config PATH] [--no-prompt]\n"
                 "Env: YAHOO_CLIENT_ID, PORT, HOST, CORS_ORIGIN, "
-                "LOOKUP_TIMEOUT_SEC, YAHOO_TIMEOUT_SEC, ESTIMATED_PRICE_YEN"
+                "LOOKUP_TIMEOUT_SEC, YAHOO_TIMEOUT_SEC, ESTIMATED_PRICE_YEN\n"
+                "Windows 推奨: pip install -r local_proxy/requirements.txt"
             )
             return
         if arg == "--host" and i + 1 < len(argv):
@@ -527,12 +575,20 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"[tcr-proxy] listening on http://{host}:{port}/ "
         f"yahoo={bool(_yahoo_client_id)} books=true "
+        f"certifi={_using_certifi} "
         f"timeout={LOOKUP_TIMEOUT_SEC}s estimated¥={ESTIMATED_PRICE_YEN}",
         flush=True,
     )
     if not _yahoo_client_id:
         print(
             "[tcr-proxy] YAHOO_CLIENT_ID 未設定 — 書籍API（ISBN）／Open Food Facts のみ応答します",
+            flush=True,
+        )
+    if _yahoo_client_id and not _using_certifi:
+        print(
+            "[tcr-proxy] certifi 未導入 — Windows では Yahoo HTTPS が "
+            "CERTIFICATE_VERIFY_FAILED になり 404 に見えることがあります。"
+            " pip install -r local_proxy/requirements.txt を推奨",
             flush=True,
         )
     try:

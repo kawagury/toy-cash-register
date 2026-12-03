@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.17.4**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
+現行: **0.17.5**（画面フッターの `v…` と `package.json` の `version` を一致させます）。  
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -191,15 +191,20 @@ export YAHOO_CLIENT_ID=ここにClientID（リポジトリには書かない）
 
 #### 3a. ローカル Python プロキシ（ダウンロード実行・推奨）
 
-必要: **Python 3.10+**（追加パッケージ不要・標準ライブラリのみ）。Windows / macOS / Linux（Raspberry Pi 含む）。
+必要: **Python 3.10+**（本体は標準ライブラリ。Windows は `certifi` 推奨）。Windows / macOS / Linux（Raspberry Pi 含む）。
 
 ```bash
+# Windows 推奨（Yahoo HTTPS の証明書検証用・初回）
+pip install -r local_proxy/requirements.txt
+
 # 推奨: 環境変数で Client ID を渡す
 export YAHOO_CLIENT_ID=あなたのClientID
 # Windows (cmd): set YAHOO_CLIENT_ID=あなたのClientID
 # Windows (PowerShell): $env:YAHOO_CLIENT_ID="あなたのClientID"
 python -m local_proxy
 ```
+
+`/health` の `yahoo:true` でも、SSL 失敗時は lookup が 404 に見えます。起動ログの `certifi=true` を確認してください。
 
 設定ファイルでも可（gitignore 済み・コミットしない）:
 
