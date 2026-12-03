@@ -1040,7 +1040,19 @@ ruby.rb rp {
 }
 
 /* 独自ハイライト枠（DOM フォーカスとは独立・スキャナ入力を奪わない）
-   outline は panel の overflow で切れやすいので inset ring を主にする */
+   outline は panel の overflow で切れやすいので inset ring を主にする。
+   .btn.start-btn / choice-btn など個別の box-shadow より特異性を上げて上書きする。 */
+:is(
+  .btn,
+  .btn.start-btn,
+  .btn.primary,
+  button.choice.choice-btn,
+  a.btn,
+  label.check,
+  .pad-open-btn,
+  .session-btn,
+  .admin-tab
+).nav-highlight,
 .nav-highlight {
   outline: none;
   box-shadow:
@@ -1051,6 +1063,17 @@ ruby.rb rp {
   z-index: 2;
 }
 
+:is(
+  .btn,
+  .btn.start-btn,
+  .btn.primary,
+  button.choice.choice-btn,
+  a.btn,
+  label.check,
+  .pad-open-btn,
+  .session-btn,
+  .admin-tab
+).nav-highlight.nav-activate,
 .nav-highlight.nav-activate {
   box-shadow:
     inset 0 0 0 0.22rem #fff3b0,
