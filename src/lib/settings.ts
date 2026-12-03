@@ -9,6 +9,11 @@ export interface AppSettings {
   selfCheckoutMode: boolean;
   /** レジ袋購入を選んだときにカートへ先追加する単価（円） */
   bagPriceYen: number;
+  /**
+   * ローカルプロキシ起動コマンド用の YJDN Client ID。
+   * ブラウザから Yahoo へは送らない（コピー文面への埋め込み専用）。
+   */
+  yahooClientIdForProxy: string;
 }
 
 /** レジ袋のデモ用 JAN（実店舗コードではない内部キー） */
@@ -23,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiBaseUrl: "", // 空 = Yahoo なし（キー不要の ISBN／OFF）
   selfCheckoutMode: true, // セルフレジ風を既定（管理メニューで切替）
   bagPriceYen: DEFAULT_BAG_PRICE_YEN, // 日本のスーパーに多い薄手袋の仮価格
+  yahooClientIdForProxy: "",
 };
 
 /** 管理設定の袋単価を安全な整数円に正規化（0〜999） */
@@ -64,6 +70,10 @@ export function loadSettings(): AppSettings {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
     merged.bagPriceYen = normalizeBagPriceYen(merged.bagPriceYen);
+    merged.yahooClientIdForProxy =
+      typeof parsed.yahooClientIdForProxy === "string"
+        ? parsed.yahooClientIdForProxy.trim()
+        : "";
     return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };

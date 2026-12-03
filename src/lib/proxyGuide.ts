@@ -28,8 +28,18 @@ python3 -m local_proxy
 # 既定: ${DEFAULT_LOCAL_PROXY_URL}
 `;
 
-export const PROXY_START_CMD = `export YAHOO_CLIENT_ID=あなたのClientID
+/** 起動コマンドに埋め込むときのプレースホルダ（未入力時） */
+export const YAHOO_CLIENT_ID_PLACEHOLDER = "あなたのClientID";
+
+/** ターミナルへ貼る起動コマンド（Client ID を埋め込み） */
+export function buildProxyStartCmd(clientId: string): string {
+  const id = clientId.trim() || YAHOO_CLIENT_ID_PLACEHOLDER;
+  return `export YAHOO_CLIENT_ID=${id}
 python3 -m local_proxy`;
+}
+
+/** @deprecated 互換。新規は buildProxyStartCmd を使う */
+export const PROXY_START_CMD = buildProxyStartCmd("");
 
 export interface ProxyHealthResult {
   ok: boolean;

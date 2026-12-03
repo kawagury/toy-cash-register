@@ -104,8 +104,18 @@ export const OPERATION_SHEET_LIST: {
   { label: "ポイントカードあり", cmd: "MEMBER:YES", key: "Y", group: "flow" },
   { label: "ポイントカードなし", cmd: "MEMBER:NO", key: "N", group: "flow" },
   { label: "会計", cmd: "CHECKOUT", key: "A", group: "action" },
-  { label: "取消／戻る", cmd: "UNDO", key: "Esc", group: "action" },
-  { label: "全クリア", cmd: "CLEAR", key: "C", group: "action" },
+  {
+    label: "戻る／行選択取消（店員解除後）",
+    cmd: "UNDO",
+    key: "Esc",
+    group: "action",
+  },
+  {
+    label: "全クリア（店員解除後・確認あり）",
+    cmd: "CLEAR",
+    key: "C",
+    group: "action",
+  },
   { label: "現金", cmd: "PAY:CASH", key: "M", group: "action" },
   { label: "キャッシュレス", cmd: "PAY:QR", key: "Q", group: "action" },
   {
