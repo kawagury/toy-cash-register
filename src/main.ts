@@ -50,7 +50,10 @@ import {
   checkProxyHealth,
   copyText,
   DEFAULT_LOCAL_PROXY_URL,
+  isProxyTargetOs,
   PROXY_SETUP_SNIPPET,
+  PROXY_TARGET_OS_OPTIONS,
+  proxyTargetOsLabel,
   REPO_CLONE_CMD,
   REPO_PAGE_URL,
   REPO_ZIP_URL,
@@ -1571,12 +1574,22 @@ function renderSettingsTab(): string {
       </label>
       <p class="lead muted settings-hint">この端末のブラウザ内（IndexedDB）に保存し、<strong>起動コマンドのコピーにだけ</strong>使います。Yahoo へは送りません。コミット禁止の秘密情報です。</p>
 
-      <pre class="proxy-code" id="proxy-start-snippet">${escapeHtml(buildProxyStartCmd(st.yahooClientIdForProxy))}</pre>
+      <label class="proxy-client-id-label">起動コマンドの対象 OS
+        <select id="settings-proxy-start-os" name="proxyStartOs">
+          ${PROXY_TARGET_OS_OPTIONS.map(
+            (o) =>
+              `<option value="${escapeAttr(o.id)}" ${st.proxyStartOs === o.id ? "selected" : ""}>${escapeHtml(o.label)}</option>`,
+          ).join("")}
+        </select>
+      </label>
+      <p class="lead muted settings-hint">いまの選択: <strong>${escapeHtml(proxyTargetOsLabel(st.proxyStartOs))}</strong>。Windows は PowerShell 向け（<code>$env:</code>）。Mac／Linux／Raspberry Pi OS は <code>export</code> 向けです。</p>
+
+      <pre class="proxy-code" id="proxy-start-snippet">${escapeHtml(buildProxyStartCmd(st.yahooClientIdForProxy, st.proxyStartOs))}</pre>
       <div class="admin-actions">
         <button type="button" class="btn" id="btn-copy-start" data-copy-start>起動コマンドをコピー</button>
       </div>
 
-      <p class="lead muted">Win の場合はコピー後に <code>set</code> / PowerShell の <code>$env:</code> 形式へ書き換えても可。空のまま起動しても ISBN（Open Library／Google Books）と Open Food Facts は応答します（Client ID 不要）。</p>
+      <p class="lead muted">空のまま起動しても ISBN（Open Library／Google Books）と Open Food Facts は応答します（Client ID 不要）。</p>
 
       <div class="proxy-health">
         <p class="lead muted">確認先（空なら既定）: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
@@ -2255,6 +2268,10 @@ function wireAdminUi(): void {
       const clientIdInput = root.querySelector<HTMLInputElement>(
         "#settings-yahoo-client-id",
       );
+      const osSelect = root.querySelector<HTMLSelectElement>(
+        "#settings-proxy-start-os",
+      );
+      const osRaw = osSelect?.value ?? state.settings.proxyStartOs;
       state.settings = {
         soundEnabled: fd.get("sound") === "on",
         speechEnabled: fd.get("speech") === "on",
@@ -2264,6 +2281,9 @@ function wireAdminUi(): void {
         bagPriceYen: normalizeBagPriceYen(fd.get("bagprice")),
         yahooClientIdForProxy:
           clientIdInput?.value.trim() ?? state.settings.yahooClientIdForProxy,
+        proxyStartOs: isProxyTargetOs(osRaw)
+          ? osRaw
+          : state.settings.proxyStartOs,
       };
       saveSettings(state.settings);
     };
@@ -2377,34 +2397,47 @@ function wireProxyGuideUi(): void {
   const clientIdInput = root.querySelector<HTMLInputElement>(
     "#settings-yahoo-client-id",
   );
+  const osSelect = root.querySelector<HTMLSelectElement>(
+    "#settings-proxy-start-os",
+  );
   const startSnippet = root.querySelector<HTMLElement>("#proxy-start-snippet");
-  const syncClientId = () => {
-    if (!clientIdInput) return;
+  const syncStartCmdFields = () => {
+    const osRaw = osSelect?.value ?? state.settings.proxyStartOs;
+    const os = isProxyTargetOs(osRaw) ? osRaw : state.settings.proxyStartOs;
     state.settings = {
       ...state.settings,
-      yahooClientIdForProxy: clientIdInput.value.trim(),
+      yahooClientIdForProxy: clientIdInput?.value.trim() ?? "",
+      proxyStartOs: os,
     };
     saveSettings(state.settings);
     if (startSnippet) {
       startSnippet.textContent = buildProxyStartCmd(
         state.settings.yahooClientIdForProxy,
+        state.settings.proxyStartOs,
       );
     }
   };
-  clientIdInput?.addEventListener("input", syncClientId);
-  clientIdInput?.addEventListener("change", syncClientId);
+  clientIdInput?.addEventListener("input", syncStartCmdFields);
+  clientIdInput?.addEventListener("change", syncStartCmdFields);
+  osSelect?.addEventListener("change", () => {
+    syncStartCmdFields();
+    // ラベル文言も更新するため再描画
+    state.proxyGuideMessage = `起動コマンドを ${proxyTargetOsLabel(state.settings.proxyStartOs)} 向けに切り替えました`;
+    render();
+  });
 
   root.querySelector("#btn-copy-setup")?.addEventListener("click", () => {
     void flashCopy(PROXY_SETUP_SNIPPET, "手順テキストをコピーしました");
   });
 
   root.querySelector("#btn-copy-start")?.addEventListener("click", () => {
-    syncClientId();
+    syncStartCmdFields();
     const id = state.settings.yahooClientIdForProxy.trim();
-    const cmd = buildProxyStartCmd(id);
+    const cmd = buildProxyStartCmd(id, state.settings.proxyStartOs);
+    const osLabel = proxyTargetOsLabel(state.settings.proxyStartOs);
     const msg = id
-      ? "起動コマンドをコピーしました（Client ID 入り）"
-      : `起動コマンドをコピーしました（Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま。貼付け前に書き換えてください）`;
+      ? `起動コマンドをコピーしました（${osLabel}・Client ID 入り）`
+      : `起動コマンドをコピーしました（${osLabel}・Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま）`;
     void flashCopy(cmd, msg);
   });
 
