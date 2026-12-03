@@ -6,7 +6,7 @@ import {
   clearCart,
   emptyCart,
   formatYen,
-  undoLast,
+  removeLineQty,
   updateLineProduct,
   type CartState,
 } from "./lib/cart";
@@ -46,14 +46,15 @@ import {
   type AppSettings,
 } from "./lib/settings";
 import {
+  buildProxyStartCmd,
   checkProxyHealth,
   copyText,
   DEFAULT_LOCAL_PROXY_URL,
   PROXY_SETUP_SNIPPET,
-  PROXY_START_CMD,
   REPO_CLONE_CMD,
   REPO_PAGE_URL,
   REPO_ZIP_URL,
+  YAHOO_CLIENT_ID_PLACEHOLDER,
 } from "./lib/proxyGuide";
 import {
   clearAllAppStorage,
@@ -117,6 +118,8 @@ type Screen =
   | { id: "thanks"; change?: number }
   | { id: "admin"; tab: AdminTab }
   | { id: "confirm-clear" }
+  /** 店員解除後: カート行から1点取消する選択画面 */
+  | { id: "remove-line" }
   | { id: "confirm-abort"; resume: Screen }
   | { id: "staff-call"; resume: Screen };
 
@@ -362,6 +365,7 @@ function screenNavKey(): string {
   if (s.id === "error") return `error`;
   if (s.id === "confirm-abort") return `confirm-abort`;
   if (s.id === "staff-call") return `staff-call`;
+  if (s.id === "remove-line") return `remove-line`;
   return s.id;
 }
 
@@ -416,6 +420,7 @@ function handleEnterAction(): void {
     state.screen.id === "thanks" ||
     state.screen.id === "cash" ||
     state.screen.id === "confirm-clear" ||
+    state.screen.id === "remove-line" ||
     state.screen.id === "confirm-abort" ||
     state.screen.id === "staff-call" ||
     (state.screen.id === "cashless" &&
@@ -488,14 +493,13 @@ function unlockStaffAssist(note?: string): void {
   if (note) state.statusNote = note;
 }
 
-/** 通常モード、またはセルフレジで店員解除済みならカート編集可 */
+/** 店員アシスト解除後のみカート編集可（通常操作では取消・クリア不可） */
 function canEditCartItems(): boolean {
-  if (!state.settings.selfCheckoutMode) return true;
   return staffAssistUnlocked;
 }
 
 function denyCustomerCartEdit(actionLabel: string): void {
-  state.statusNote = `${actionLabel}は店員を呼んでください（セルフレジ）`;
+  state.statusNote = `${actionLabel}は店員解除後です（H で呼出 · , または STAFF:ACK）`;
   withSound(playError);
   render();
 }
@@ -550,7 +554,7 @@ function goThanks(opts?: { change?: number }): void {
   window.setTimeout(() => {
     if (epoch !== checkoutEpoch) return;
     if (state.screen.id === "thanks") goIdle();
-  }, 4800);
+  }, 15000);
 }
 
 function skipPointCardScan(): void {
@@ -619,7 +623,7 @@ function callStaff(): void {
 }
 
 function acknowledgeStaffCall(): void {
-  unlockStaffAssist("店員が対応しました（取消・クリア可）");
+  unlockStaffAssist("店員が対応しました（Escで行選択取消・Cでクリア可）");
   if (state.screen.id !== "staff-call") {
     render();
     return;
@@ -633,12 +637,14 @@ function acknowledgeStaffCall(): void {
 
 function canShowAbortButton(): boolean {
   const id = state.screen.id;
-  // 確認ダイアログ中は本体の中断ボタンを隠す（はい／いいえに集中）
+  // 確認・行選択中は本体の中断ボタンを隠す（オーバーレイ操作に集中）
   return (
     id !== "idle" &&
     id !== "staff-call" &&
     id !== "thanks" &&
-    id !== "confirm-abort"
+    id !== "confirm-abort" &&
+    id !== "remove-line" &&
+    id !== "confirm-clear"
   );
 }
 
@@ -943,6 +949,10 @@ function dispatchCommand(cmd: AppCommand): void {
         goRegister();
         return;
       }
+      if (screen.id === "remove-line") {
+        goRegister();
+        return;
+      }
       if (screen.id === "admin") {
         checkoutEpoch += 1;
         leaveAdmin();
@@ -961,7 +971,7 @@ function dispatchCommand(cmd: AppCommand): void {
         goRegister();
         return;
       }
-      // レジ: 空カートなら会計終了→待ち受け、あれば1点取消
+      // レジ: 空カートなら待受。店員解除後は行選択削除へ（直前削除はしない）
       if (screen.id === "register") {
         if (state.cart.lines.length === 0) {
           goIdle();
@@ -971,21 +981,21 @@ function dispatchCommand(cmd: AppCommand): void {
           denyCustomerCartEdit("商品の取消");
           return;
         }
-        state.cart = undoLast(state.cart);
-        state.statusNote = "1点取り消しました";
-        render();
+        state.statusNote = "取り消す商品を選んでください";
+        setScreen({ id: "remove-line" });
         return;
       }
       return;
     }
     case "CLEAR": {
       if (screen.id === "staff-call" || screen.id === "confirm-abort") return;
+      if (screen.id === "remove-line") return;
+      // 全クリアは店員アシスト解除後のみ
+      if (!staffAssistUnlocked) {
+        denyCustomerCartEdit("カートのクリア");
+        return;
+      }
       if (screen.id === "confirm-clear") {
-        if (!canEditCartItems()) {
-          denyCustomerCartEdit("カートのクリア");
-          goRegister();
-          return;
-        }
         state.cart = clearCart();
         state.lastProduct = null;
         state.statusNote = "カートをクリアしました";
@@ -994,10 +1004,6 @@ function dispatchCommand(cmd: AppCommand): void {
       }
       if (screen.id === "register") {
         if (state.cart.lines.length === 0) return;
-        if (!canEditCartItems()) {
-          denyCustomerCartEdit("カートのクリア");
-          return;
-        }
         setScreen({ id: "confirm-clear" });
       }
       return;
@@ -1046,7 +1052,7 @@ function dispatchCommand(cmd: AppCommand): void {
       ) {
         beginCashlessProcessing();
       } else if (screen.id === "confirm-clear") {
-        if (!canEditCartItems()) {
+        if (!staffAssistUnlocked) {
           denyCustomerCartEdit("カートのクリア");
           goRegister();
           return;
@@ -1075,14 +1081,12 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "SETTINGS": {
-      // 管理キーはセルフレジでも店員アシスト解除になる
-      if (state.settings.selfCheckoutMode) {
-        unlockStaffAssist();
-      }
+      // 管理キーは店員アシスト解除にもなる（取消・クリアが可能に）
+      unlockStaffAssist();
       if (screen.id === "staff-call") {
         stopStaffCallLoop();
         screenBeforeAdmin = screen.resume;
-        state.statusNote = "店員が対応しました（取消・クリア可）";
+        state.statusNote = "店員が対応しました（行選択取消・クリア可）";
         setScreen({ id: "admin", tab: "settings" });
         return;
       }
@@ -1541,7 +1545,7 @@ function renderSettingsTab(): string {
         <input type="url" name="api" id="settings-api-url" placeholder="${escapeAttr(DEFAULT_LOCAL_PROXY_URL)}" value="${escapeAttr(st.apiBaseUrl)}" />
       </label>
     </form>
-    <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一 → ISBN は Open Library／Google Books → 非ISBN は Open Food Facts。URL空 → Client ID 不要で ISBN／OFF。Client ID はアプリに入れず宅内プロキシへ。</p>
+      <p class="lead muted">補助の優先: 宅内URLあり → Yahoo（名前＋価格）第一 → ISBN は Open Library／Google Books → 非ISBN は Open Food Facts。URL空 → Client ID 不要で ISBN／OFF。Yahoo 呼び出しは宅内プロキシのみ（ブラウザからは送りません）。</p>
 
     <section class="proxy-guide" aria-labelledby="proxy-guide-title">
       <h3 id="proxy-guide-title">ローカルプロキシ</h3>
@@ -1550,8 +1554,8 @@ function renderSettingsTab(): string {
 
       <ol class="proxy-steps">
         <li><strong>取得</strong>（Mac / Windows / Pi 共通）: ZIP 展開、または clone</li>
-        <li><strong>Client ID</strong>（YJDN）を環境変数か <code>local_proxy/config.local.json</code> に入れる（コミット禁止）</li>
-        <li>リポジトリルートで <code>python3 -m local_proxy</code>（既定 <code>${escapeHtml(DEFAULT_LOCAL_PROXY_URL)}</code>）</li>
+        <li>下の欄に <strong>Client ID</strong>（YJDN）を入れてから起動コマンドをコピー（または環境変数／<code>config.local.json</code>）</li>
+        <li>リポジトリルートで貼り付け実行（既定 <code>${escapeHtml(DEFAULT_LOCAL_PROXY_URL)}</code>）</li>
         <li>下の起動確認 → 成功したら宅内API URL を提案／保存し、外部DB補助を ON</li>
       </ol>
 
@@ -1562,12 +1566,17 @@ function renderSettingsTab(): string {
         <button type="button" class="btn" id="btn-copy-setup" data-copy-setup>手順をコピー</button>
       </div>
 
-      <pre class="proxy-code" id="proxy-start-snippet">${escapeHtml(PROXY_START_CMD)}</pre>
+      <label class="proxy-client-id-label">起動コマンド用 Client ID（YJDN）
+        <input type="text" id="settings-yahoo-client-id" name="yahooClientId" autocomplete="off" spellcheck="false" placeholder="${escapeAttr(YAHOO_CLIENT_ID_PLACEHOLDER)}" value="${escapeAttr(st.yahooClientIdForProxy)}" />
+      </label>
+      <p class="lead muted settings-hint">この端末のブラウザ内（IndexedDB）に保存し、<strong>起動コマンドのコピーにだけ</strong>使います。Yahoo へは送りません。コミット禁止の秘密情報です。</p>
+
+      <pre class="proxy-code" id="proxy-start-snippet">${escapeHtml(buildProxyStartCmd(st.yahooClientIdForProxy))}</pre>
       <div class="admin-actions">
         <button type="button" class="btn" id="btn-copy-start" data-copy-start>起動コマンドをコピー</button>
       </div>
 
-      <p class="lead muted">Client ID の入れ方: <code>export YAHOO_CLIENT_ID=…</code>（Win: <code>set</code> / PowerShell <code>$env:</code>）、または example をコピーした <code>config.local.json</code>。空のまま起動しても ISBN（Open Library／Google Books）と Open Food Facts は応答します（Client ID 不要）。</p>
+      <p class="lead muted">Win の場合はコピー後に <code>set</code> / PowerShell の <code>$env:</code> 形式へ書き換えても可。空のまま起動しても ISBN（Open Library／Google Books）と Open Food Facts は応答します（Client ID 不要）。</p>
 
       <div class="proxy-health">
         <p class="lead muted">確認先（空なら既定）: <code>${escapeHtml(healthTarget)}</code> の <code>/health</code></p>
@@ -1979,6 +1988,29 @@ function renderOverlay(): string {
     </div></div>`;
   }
 
+  if (s.id === "remove-line") {
+    const rows =
+      state.cart.lines.length === 0
+        ? `<p class="lead">カートは${R.kuhuu()}です。</p>`
+        : `<div class="remove-line-list" role="list">
+        ${state.cart.lines
+          .map((l, i) => {
+            const sub = l.unitPrice * l.qty;
+            return `<button type="button" class="choice choice-btn remove-line-item" role="listitem" data-remove-jan="${escapeAttr(l.jan)}" data-nav="remove-${i}">
+              <strong>${escapeHtml(l.name)}${l.provisional ? " *" : ""}</strong>
+              <span>${l.qty}${R.ten()} · ${R.tanika()} ${formatYen(l.unitPrice)} · ${formatYen(sub)}</span>
+              <span>Enter で1${R.ten()}${R.torikeshi()}</span>
+            </button>`;
+          })
+          .join("")}
+      </div>`;
+    return `<div class="overlay"><div class="panel">
+      <h2>${R.torikeshi()}する${R.shouhin()}を${rb("選", "えら")}ぶ</h2>
+      <p class="lead">パッドまたは↑↓で${rb("選", "えら")}び、Enter で1${R.ten()}${R.torikeshi()}。Esc で${R.modoru()}。</p>
+      ${rows}
+    </div></div>`;
+  }
+
   if (s.id === "confirm-abort") {
     const cartNote =
       state.cart.lines.length > 0
@@ -2022,9 +2054,9 @@ function render(): void {
     ? `<span><kbd>H</kbd> ${R.tenin()}${R.yobidashi()}</span>`
     : "";
   const cartEditHints = canEditCartItems()
-    ? `<span><kbd>Esc</kbd> ${R.torikeshi()}</span>
+    ? `<span><kbd>Esc</kbd> ${R.sentaku()}${R.torikeshi()}</span>
         <span><kbd>C</kbd> ${R.zen()}クリア</span>`
-    : `<span class="hint-locked"><kbd>Esc</kbd>／<kbd>C</kbd> ${R.tenin()}のみ</span>`;
+    : `<span class="hint-locked"><kbd>Esc</kbd>／<kbd>C</kbd> ${R.tenin()}${R.kaijo()}${R.ato()}</span>`;
 
   root.innerHTML = `
     <div class="shell register-shell">
@@ -2091,6 +2123,7 @@ function render(): void {
   wireSessionChrome();
   wirePadOpenUi();
   wireAbortConfirmUi();
+  wireRemoveLineUi();
   wireCashlessUi();
   wireAdminUi();
   if (state.screen.id === "admin") {
@@ -2117,6 +2150,34 @@ function wireAbortConfirmUi(): void {
   root.querySelector("#btn-abort-cancel")?.addEventListener("click", () => {
     void unlockAudio();
     cancelAbortConfirm();
+  });
+}
+
+/** 行選択削除: ボタン／パッド Enter で1点取消 */
+function wireRemoveLineUi(): void {
+  if (state.screen.id !== "remove-line") return;
+  root.querySelectorAll<HTMLButtonElement>("[data-remove-jan]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void unlockAudio();
+      const jan = btn.dataset.removeJan;
+      if (!jan) return;
+      if (!staffAssistUnlocked) {
+        denyCustomerCartEdit("商品の取消");
+        goRegister();
+        return;
+      }
+      const before = state.cart.lines.find((l) => l.jan === jan);
+      state.cart = removeLineQty(state.cart, jan);
+      const name = before?.name ?? jan;
+      state.statusNote = `${name} を1点取り消しました`;
+      withSound(playSuccess);
+      if (state.cart.lines.length === 0) {
+        state.lastProduct = null;
+        goRegister();
+        return;
+      }
+      render();
+    });
   });
 }
 
@@ -2191,6 +2252,9 @@ function wireAdminUi(): void {
   if (settingsForm) {
     const persist = () => {
       const fd = new FormData(settingsForm);
+      const clientIdInput = root.querySelector<HTMLInputElement>(
+        "#settings-yahoo-client-id",
+      );
       state.settings = {
         soundEnabled: fd.get("sound") === "on",
         speechEnabled: fd.get("speech") === "on",
@@ -2198,6 +2262,8 @@ function wireAdminUi(): void {
         enrichmentEnabled: fd.get("enrich") === "on",
         apiBaseUrl: String(fd.get("api") ?? "").trim(),
         bagPriceYen: normalizeBagPriceYen(fd.get("bagprice")),
+        yahooClientIdForProxy:
+          clientIdInput?.value.trim() ?? state.settings.yahooClientIdForProxy,
       };
       saveSettings(state.settings);
     };
@@ -2308,12 +2374,38 @@ function wireProxyGuideUi(): void {
     render();
   };
 
+  const clientIdInput = root.querySelector<HTMLInputElement>(
+    "#settings-yahoo-client-id",
+  );
+  const startSnippet = root.querySelector<HTMLElement>("#proxy-start-snippet");
+  const syncClientId = () => {
+    if (!clientIdInput) return;
+    state.settings = {
+      ...state.settings,
+      yahooClientIdForProxy: clientIdInput.value.trim(),
+    };
+    saveSettings(state.settings);
+    if (startSnippet) {
+      startSnippet.textContent = buildProxyStartCmd(
+        state.settings.yahooClientIdForProxy,
+      );
+    }
+  };
+  clientIdInput?.addEventListener("input", syncClientId);
+  clientIdInput?.addEventListener("change", syncClientId);
+
   root.querySelector("#btn-copy-setup")?.addEventListener("click", () => {
     void flashCopy(PROXY_SETUP_SNIPPET, "手順テキストをコピーしました");
   });
 
   root.querySelector("#btn-copy-start")?.addEventListener("click", () => {
-    void flashCopy(PROXY_START_CMD, "起動コマンドをコピーしました");
+    syncClientId();
+    const id = state.settings.yahooClientIdForProxy.trim();
+    const cmd = buildProxyStartCmd(id);
+    const msg = id
+      ? "起動コマンドをコピーしました（Client ID 入り）"
+      : `起動コマンドをコピーしました（Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま。貼付け前に書き換えてください）`;
+    void flashCopy(cmd, msg);
   });
 
   root.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {

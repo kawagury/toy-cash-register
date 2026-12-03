@@ -65,6 +65,20 @@ export function undoLast(cart: CartState): CartState {
   return { lines };
 }
 
+/** 指定 JAN の行を1点減らす（qty が1なら行ごと削除） */
+export function removeLineQty(cart: CartState, jan: string): CartState {
+  const lines = cart.lines.map((l) => ({ ...l }));
+  const idx = lines.findIndex((l) => l.jan === jan);
+  if (idx < 0) return cart;
+  const line = lines[idx]!;
+  if (line.qty > 1) {
+    line.qty -= 1;
+  } else {
+    lines.splice(idx, 1);
+  }
+  return { lines };
+}
+
 export function clearCart(): CartState {
   return emptyCart();
 }
