@@ -1,3 +1,8 @@
+import {
+  detectProxyTargetOs,
+  isProxyTargetOs,
+  type ProxyTargetOs,
+} from "./proxyGuide";
 import { getStoredJson, removeStoredJson, setStoredJson, STORAGE_KEYS } from "./storage";
 
 export interface AppSettings {
@@ -14,6 +19,8 @@ export interface AppSettings {
    * ブラウザから Yahoo へは送らない（コピー文面への埋め込み専用）。
    */
   yahooClientIdForProxy: string;
+  /** 起動コマンドの対象 OS（Windows / Mac / Linux / Raspberry Pi OS） */
+  proxyStartOs: ProxyTargetOs;
 }
 
 /** レジ袋のデモ用 JAN（実店舗コードではない内部キー） */
@@ -29,6 +36,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   selfCheckoutMode: true, // セルフレジ風を既定（管理メニューで切替）
   bagPriceYen: DEFAULT_BAG_PRICE_YEN, // 日本のスーパーに多い薄手袋の仮価格
   yahooClientIdForProxy: "",
+  // 起動時に detectProxyTargetOs() で上書き（ここは型用の仮）
+  proxyStartOs: "windows",
 };
 
 /** 管理設定の袋単価を安全な整数円に正規化（0〜999） */
@@ -63,20 +72,30 @@ export function idleGuideText(settings: AppSettings): {
   };
 }
 
+function withDetectedOsDefaults(): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    proxyStartOs: detectProxyTargetOs(),
+  };
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = getStoredJson(STORAGE_KEYS.settings);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return withDetectedOsDefaults();
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    const merged = { ...withDetectedOsDefaults(), ...parsed };
     merged.bagPriceYen = normalizeBagPriceYen(merged.bagPriceYen);
     merged.yahooClientIdForProxy =
       typeof parsed.yahooClientIdForProxy === "string"
         ? parsed.yahooClientIdForProxy.trim()
         : "";
+    merged.proxyStartOs = isProxyTargetOs(parsed.proxyStartOs)
+      ? parsed.proxyStartOs
+      : detectProxyTargetOs();
     return merged;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return withDetectedOsDefaults();
   }
 }
 
