@@ -16,14 +16,16 @@ export const PROXY_SETUP_SNIPPET = `# ToyCashRegister ローカルプロキシ�
 #    ${REPO_ZIP_URL}
 #    ${REPO_CLONE_CMD}
 # 2) Client ID（YJDN）を渡す — リポジトリに書かない
-#    Mac/Linux/Pi:
+#    Mac/Linux/Raspberry Pi OS:
 export YAHOO_CLIENT_ID=あなたのClientID
+#    Windows (PowerShell):
+$env:YAHOO_CLIENT_ID='あなたのClientID'
 #    Windows (cmd): set YAHOO_CLIENT_ID=あなたのClientID
-#    Windows (PowerShell): $env:YAHOO_CLIENT_ID="あなたのClientID"
-#    または: cp local_proxy/config.local.example.json local_proxy/config.local.json を編集
+#    または: local_proxy/config.local.example.json をコピーして編集
 # 3) リポジトリルートで起動
 cd toy-cash-register   # 展開先に合わせて変更
-python3 -m local_proxy
+#    Mac/Linux/Pi: python3 -m local_proxy
+#    Windows:      python -m local_proxy
 # 4) ブラウザの管理メニューで「起動確認」→ 成功なら URL 保存＆外部DB補助 ON
 # 既定: ${DEFAULT_LOCAL_PROXY_URL}
 `;
@@ -31,15 +33,60 @@ python3 -m local_proxy
 /** 起動コマンドに埋め込むときのプレースホルダ（未入力時） */
 export const YAHOO_CLIENT_ID_PLACEHOLDER = "あなたのClientID";
 
-/** ターミナルへ貼る起動コマンド（Client ID を埋め込み） */
-export function buildProxyStartCmd(clientId: string): string {
+/** 起動コマンドの対象 OS（画面で切り替え） */
+export type ProxyTargetOs = "windows" | "mac" | "linux" | "raspios";
+
+export const PROXY_TARGET_OS_OPTIONS: ReadonlyArray<{
+  id: ProxyTargetOs;
+  label: string;
+}> = [
+  { id: "windows", label: "Windows（PowerShell）" },
+  { id: "mac", label: "Mac" },
+  { id: "linux", label: "Linux" },
+  { id: "raspios", label: "Raspberry Pi OS" },
+];
+
+export function isProxyTargetOs(value: unknown): value is ProxyTargetOs {
+  return (
+    value === "windows" ||
+    value === "mac" ||
+    value === "linux" ||
+    value === "raspios"
+  );
+}
+
+/** ブラウザの OS から既定の対象を推定（Pi は Linux と区別しにくいので linux） */
+export function detectProxyTargetOs(): ProxyTargetOs {
+  const platform = navigator.platform || "";
+  const ua = navigator.userAgent || "";
+  if (/Win/i.test(platform) || /Windows/i.test(ua)) return "windows";
+  if (/Mac/i.test(platform) || /Mac OS/i.test(ua)) return "mac";
+  if (/Linux/i.test(platform) || /Linux/i.test(ua)) return "linux";
+  return "mac";
+}
+
+export function proxyTargetOsLabel(os: ProxyTargetOs): string {
+  return PROXY_TARGET_OS_OPTIONS.find((o) => o.id === os)?.label ?? os;
+}
+
+function escapePowerShellSingleQuoted(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+/** ターミナルへ貼る起動コマンド（Client ID と対象 OS に合わせる） */
+export function buildProxyStartCmd(
+  clientId: string,
+  os: ProxyTargetOs = detectProxyTargetOs(),
+): string {
   const id = clientId.trim() || YAHOO_CLIENT_ID_PLACEHOLDER;
+  if (os === "windows") {
+    return `$env:YAHOO_CLIENT_ID='${escapePowerShellSingleQuoted(id)}'
+python -m local_proxy`;
+  }
+  // Mac / Linux / Raspberry Pi OS は bash・zsh 向け
   return `export YAHOO_CLIENT_ID=${id}
 python3 -m local_proxy`;
 }
-
-/** @deprecated 互換。新規は buildProxyStartCmd を使う */
-export const PROXY_START_CMD = buildProxyStartCmd("");
 
 export interface ProxyHealthResult {
   ok: boolean;
