@@ -148,6 +148,21 @@ body {
   min-width: 0;
 }
 
+.register-checkout-actions {
+  display: flex;
+  justify-content: stretch;
+  margin: 0.15rem 0 0.25rem;
+}
+
+.checkout-btn {
+  width: 100%;
+  min-height: calc(3.2rem + var(--ruby-reserve));
+  font-size: clamp(1.05rem, 3.6vw, 1.35rem);
+  font-weight: 800;
+  align-items: center;
+  padding: calc(0.65rem + var(--ruby-reserve)) 1rem 0.75rem;
+}
+
 /*
   ネイティブ ruby を維持（絶対配置は改行時に崩れるため使わない）。
   ルビ有無のがたつきは親の padding-top / --ruby-reserve と
@@ -1046,6 +1061,7 @@ ruby.rb rp {
   .btn,
   .btn.start-btn,
   .btn.primary,
+  .checkout-btn,
   button.choice.choice-btn,
   button.remove-line-item,
   a.btn,
@@ -1068,6 +1084,7 @@ ruby.rb rp {
   .btn,
   .btn.start-btn,
   .btn.primary,
+  .checkout-btn,
   button.choice.choice-btn,
   button.remove-line-item,
   a.btn,
