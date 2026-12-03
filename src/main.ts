@@ -195,6 +195,8 @@ let flashTimer: number | null = null;
 let scanTimer: number | null = null;
 let staffCallTimer: number | null = null;
 let hiddenInput: HTMLInputElement | null = null;
+/** 手打ち／パッド途中の JAN。render で input が消えても残す */
+let scanDraft = "";
 /** 会計完了後の遅延リセットを無効化するための世代番号 */
 let checkoutEpoch = 0;
 /** エラー閉じ直後の Esc キーリピートで取消しないための猶予 */
@@ -541,12 +543,40 @@ function reclaimFocusFromPad(): void {
   focusScan();
 }
 
+/** 隠し input とスキャン画面のミラーを同じ draft に揃える */
+function setScanDraft(value: string): void {
+  scanDraft = value;
+  if (hiddenInput) hiddenInput.value = value;
+  updateScanBufferUi();
+}
+
+function clearScanDraft(): void {
+  setScanDraft("");
+}
+
+function updateScanBufferUi(): void {
+  const wrap = root.querySelector<HTMLElement>("#scan-buffer");
+  const valueEl = root.querySelector<HTMLElement>("#scan-buffer-value");
+  const digitsEl = root.querySelector<HTMLElement>("#scan-buffer-digits");
+  if (!wrap || !valueEl) return;
+  const v = scanDraft;
+  if (!v) {
+    wrap.hidden = true;
+    valueEl.textContent = "";
+    if (digitsEl) digitsEl.textContent = "";
+    return;
+  }
+  wrap.hidden = false;
+  valueEl.textContent = v;
+  if (digitsEl) digitsEl.textContent = `${v.length}桁`;
+}
+
 /** パッド経由の手打ち／スキャナ入力を本体へ反映 */
 function bumpScanIdleClear(): void {
   if (scanTimer) window.clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
     if (hiddenInput && document.activeElement === hiddenInput) {
-      hiddenInput.value = "";
+      clearScanDraft();
     }
   }, 12_000);
 }
@@ -554,13 +584,13 @@ function bumpScanIdleClear(): void {
 function appendScanBufferChar(ch: string): void {
   if (!hiddenInput) focusScan();
   if (!hiddenInput) return;
-  hiddenInput.value += ch;
+  setScanDraft(hiddenInput.value + ch);
   bumpScanIdleClear();
 }
 
 function scanBufferBackspace(): void {
   if (!hiddenInput) return;
-  hiddenInput.value = hiddenInput.value.slice(0, -1);
+  setScanDraft(hiddenInput.value.slice(0, -1));
   bumpScanIdleClear();
 }
 
@@ -688,9 +718,9 @@ function handlePadKey(key: PadKey): void {
   }
   if (key === "Enter") {
     // パッド Enter でもスキャナ／手打ちバッファを優先して確定する
-    const buffered = hiddenInput?.value.trim() ?? "";
+    const buffered = (hiddenInput?.value ?? scanDraft).trim();
     if (buffered) {
-      if (hiddenInput) hiddenInput.value = "";
+      clearScanDraft();
       onScanLine(buffered);
       reclaimFocusFromPad();
       return;
@@ -2120,6 +2150,7 @@ function renderWelcome(): void {
   `;
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
+  if (hiddenInput && scanDraft) hiddenInput.value = scanDraft;
   wireWelcomeUi();
   wireSessionChrome();
   wirePadOpenUi();
@@ -2393,6 +2424,11 @@ function render(): void {
             ? `<div class="member-chip">${R.pointCard()} <code>${escapeHtml(state.memberId)}</code></div>`
             : ""
         }
+        <div class="scan-buffer" id="scan-buffer" hidden>
+          <span class="scan-buffer-label">${R.nyuuryoku()}中</span>
+          <code class="scan-buffer-value" id="scan-buffer-value"></code>
+          <span class="scan-buffer-digits" id="scan-buffer-digits"></span>
+        </div>
       </section>
       <section class="lines" aria-label="商品リスト">${renderLines()}</section>
       <div class="register-bottom">
@@ -2420,6 +2456,9 @@ function render(): void {
 
   hiddenInput = root.querySelector("#scan-input");
   wireScanInput();
+  // render で input が作り直されても手打ち途中を復元
+  if (hiddenInput && scanDraft) hiddenInput.value = scanDraft;
+  updateScanBufferUi();
   wireSessionChrome();
   wireCheckoutUi();
   wirePadOpenUi();
@@ -2525,8 +2564,8 @@ function wireScanInput(): void {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
-      const v = hiddenInput?.value ?? "";
-      if (hiddenInput) hiddenInput.value = "";
+      const v = hiddenInput?.value ?? scanDraft;
+      clearScanDraft();
       if (v.trim()) {
         onScanLine(v);
         return;
@@ -2539,12 +2578,9 @@ function wireScanInput(): void {
   // 放置された未確定入力だけクリアする。
   // 手打ちは桁の間で考え込むことがあるので短すぎると途中消去→桁数違いになる。
   hiddenInput.oninput = () => {
-    if (scanTimer) window.clearTimeout(scanTimer);
-    scanTimer = window.setTimeout(() => {
-      if (hiddenInput && document.activeElement === hiddenInput) {
-        hiddenInput.value = "";
-      }
-    }, 12_000);
+    scanDraft = hiddenInput?.value ?? "";
+    updateScanBufferUi();
+    bumpScanIdleClear();
   };
 }
 
