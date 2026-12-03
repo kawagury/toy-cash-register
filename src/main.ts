@@ -304,9 +304,14 @@ function tryPatchAdmin(): boolean {
   adminDomTab = nextTab;
   wireAdminUi();
   wirePadOpenUi();
-  applyAdminScroll(adminScrollByTab[nextTab]);
+  const scrollPos = adminScrollByTab[nextTab] ?? { panel: 0, list: 0 };
+  applyAdminScroll(scrollPos);
   restoreAdminFocus(focusSelector, tabChanged);
   syncNavHighlight();
+  // ハイライトの scrollIntoView がパネルを先頭へ戻すことがあるので直後に再適用
+  requestAnimationFrame(() => {
+    applyAdminScroll(scrollPos);
+  });
   return true;
 }
 
@@ -2388,10 +2393,24 @@ function applyLocalProxySettings(url: string): void {
 function wireProxyGuideUi(): void {
   if (state.screen.id !== "admin" || state.screen.tab !== "settings") return;
 
+  /** コピー結果は remount せず DOM だけ更新（スクロール位置を維持） */
   const flashCopy = async (text: string, okMsg: string) => {
     const ok = await copyText(text);
-    state.proxyGuideMessage = ok ? okMsg : "コピーできませんでした（手動で選択してください）";
-    render();
+    state.proxyGuideMessage = ok
+      ? okMsg
+      : "コピーできませんでした（手動で選択してください）";
+    const brandSmall = root.querySelector(".brand small");
+    if (brandSmall) brandSmall.textContent = state.statusNote;
+    const status = root.querySelector(".proxy-status");
+    if (status) {
+      let notice = status.querySelector<HTMLElement>(".proxy-guide-msg");
+      if (!notice) {
+        notice = document.createElement("p");
+        notice.className = "form-msg proxy-guide-msg";
+        status.appendChild(notice);
+      }
+      notice.textContent = state.proxyGuideMessage;
+    }
   };
 
   const clientIdInput = root.querySelector<HTMLInputElement>(
