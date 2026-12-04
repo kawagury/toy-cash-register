@@ -538,6 +538,11 @@ function activateHighlighted(): boolean {
 function handleEnterAction(): void {
   // 操作コード読取直後のサフィックス Enter は次画面の決定に使わない
   if (performance.now() < ignoreScanEnterUntil) return;
+  // 一時ダイアログは Enter で閉じる（お預かり不足の長め表示など）
+  if (state.screen.id === "error") {
+    dismissError();
+    return;
+  }
   if (activateHighlighted()) return;
   if (
     state.screen.id === "idle" ||
@@ -1466,6 +1471,10 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CONFIRM": {
+      if (screen.id === "error") {
+        dismissError();
+        return;
+      }
       if (screen.id === "idle") {
         startSession();
       } else if (screen.id === "thanks") {
@@ -1625,7 +1634,7 @@ function confirmCash(): void {
       // ダイアログ本文は escapeHtml するため、ふりがな HTML（R.*）は入れない
       title: "お預かり金額が不足しています",
       message: `合計 ${formatYen(total)} に対し、お預かり ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう一度入力してください。`,
-      ms: 2500,
+      ms: 15_000,
       resume,
       sound: "error",
     });
@@ -2359,7 +2368,7 @@ function renderOverlay(): string {
     return `<div class="overlay"><div class="panel error-panel">
       <h2>${title}</h2>
       <p class="big">${escapeHtml(s.message)}</p>
-      <p class="lead">Esc で${R.modoru()}</p>
+      <p class="lead">Esc / Enter で${R.modoru()}</p>
     </div></div>`;
   }
 
