@@ -5,6 +5,8 @@ ToyCashRegister ローカル lookup プロキシ
 docker/proxy と同 API:
   GET /health
   GET /api/lookup?jan=...
+  POST /api/pad          パッド→本体メッセージ投稿（別 Chromium キオスク連携）
+  GET  /api/pad?since=N  長ポーリングで新着取得
 
 優先順位:
   1. Yahoo（Client ID があるとき・名前＋価格）
@@ -32,9 +34,12 @@ import os
 import re
 import ssl
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal
@@ -59,6 +64,42 @@ YahooMode = Literal["jan_code", "query"]
 _yahoo_client_id = ""
 _ssl_warned = False
 _using_certifi = False
+
+# 本体／パッドが別 Chromium プロファイルでもキーを中継するための簡易バス
+_pad_lock = threading.Lock()
+_pad_cv = threading.Condition(_pad_lock)
+_pad_seq = 0
+_pad_msgs: deque[tuple[int, dict[str, Any]]] = deque(maxlen=200)
+PAD_POLL_TIMEOUT_SEC = float(os.environ.get("PAD_POLL_TIMEOUT_SEC", "25"))
+
+
+def pad_publish(msg: dict[str, Any]) -> int:
+    """パッドメッセージを載せ、購読側を起こす。戻り値はシーケンス番号。"""
+    global _pad_seq
+    with _pad_cv:
+        _pad_seq += 1
+        _pad_msgs.append((_pad_seq, msg))
+        _pad_cv.notify_all()
+        return _pad_seq
+
+
+def pad_poll(since: int, timeout_sec: float) -> tuple[int, list[dict[str, Any]]]:
+    """since より新しいメッセージを待つ。タイムアウト時は空配列。"""
+    deadline = time.monotonic() + max(0.0, timeout_sec)
+    with _pad_cv:
+        while True:
+            out: list[dict[str, Any]] = []
+            for seq, m in _pad_msgs:
+                if seq > since:
+                    item = dict(m)
+                    item["_seq"] = seq
+                    out.append(item)
+            if out:
+                return _pad_seq, out
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _pad_seq, []
+            _pad_cv.wait(timeout=remaining)
 
 
 def normalize_jan_digits(raw: str) -> str:
@@ -455,7 +496,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", CORS_ORIGIN)
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Accept, Content-Type")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(payload)))
@@ -465,6 +506,38 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self._send_json(204, {})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path or "/"
+        if path != "/api/pad":
+            self._send_json(
+                404,
+                {
+                    "error": "not_found",
+                    "message": "未知のパスです。POST /api/pad を確認してください。",
+                },
+            )
+            return
+        length = int(self.headers.get("Content-Length") or "0")
+        if length <= 0 or length > 16_384:
+            self._send_json(400, {"error": "invalid_body"})
+            return
+        try:
+            raw = self.rfile.read(length)
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(400, {"error": "invalid_json"})
+            return
+        if not isinstance(data, dict):
+            self._send_json(400, {"error": "invalid_json"})
+            return
+        # 最低限の形だけ見る（本体／パッド側で詳細検証）
+        if data.get("v") != 1 or not isinstance(data.get("type"), str):
+            self._send_json(400, {"error": "invalid_pad_message"})
+            return
+        seq = pad_publish(data)
+        self._send_json(200, {"ok": True, "seq": seq})
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
@@ -481,6 +554,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "endpoints": {
                         "health": "GET /health",
                         "lookup": "GET /api/lookup?jan=...",
+                        "pad_post": "POST /api/pad",
+                        "pad_poll": "GET /api/pad?since=0",
                     },
                     "note": (
                         "商品が見つからない lookup は 404 を返します"
@@ -499,7 +574,25 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "yahoo": bool(_yahoo_client_id),
                     "books": True,
                     "certifi": _using_certifi,
+                    "pad": True,
                 },
+            )
+            return
+
+        if path == "/api/pad":
+            try:
+                since = int((qs.get("since") or ["0"])[0])
+            except ValueError:
+                since = 0
+            try:
+                timeout = float((qs.get("timeout") or [str(PAD_POLL_TIMEOUT_SEC)])[0])
+            except ValueError:
+                timeout = PAD_POLL_TIMEOUT_SEC
+            timeout = min(max(timeout, 0.0), 30.0)
+            latest, messages = pad_poll(since, timeout)
+            self._send_json(
+                200,
+                {"ok": True, "since": latest, "messages": messages},
             )
             return
 
