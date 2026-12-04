@@ -145,6 +145,18 @@ TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 自動ログイン環境で Chromium が鍵束の解除を待つと、キオスク裏で止まって **白画面に見える** ことがあります。起動スクリプトは `--password-store=basic --use-mock-keyring` で回避します（再 `install.sh` が必要）。  
 それでも出る場合は、OS の「パスワードと鍵」でログイン鍵束のパスワードを空にする（自動ログインユーザー向け）か、表示された解除ダイアログで一度解除してください。
 
+#### キオスクの終了
+
+Chromium の `--kiosk` には専用の「終了ボタン」はありません。
+
+| やり方 | 操作 |
+| --- | --- |
+| キーボード | `Alt`+`F4`（フォーカス中のキオスクを閉じる。本体とパッドで dual なら両方に対して） |
+| ターミナル／SSH | `pkill -f chromium`（本体＋パッドまとめて終了） |
+| 次回も出さない | `bash scripts/pi-autostart/uninstall.sh`（autostart と user service を外す） |
+
+再ログインや再起動後にまたキオスクが要る場合は、uninstall せず `pkill` / `Alt`+`F4` だけで十分です。
+
 ## キー／操作コード（スキャナ HID）
 
 | キー | 操作コード（QR／Code128） | 動作 |
