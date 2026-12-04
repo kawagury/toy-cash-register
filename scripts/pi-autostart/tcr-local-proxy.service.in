@@ -1,0 +1,15 @@
+[Unit]
+Description=ToyCashRegister local Yahoo/OFF lookup proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REPO_ROOT__
+ExecStart=__VENV_PYTHON__ -m local_proxy --no-prompt
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
