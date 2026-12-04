@@ -95,7 +95,8 @@ type Screen =
   | { id: "member-ask" }
   | { id: "member-scan" }
   | { id: "register" }
-  | { id: "error"; message: string }
+  /** 一時ダイアログ。resume があれば閉じたあとそこへ戻る（なければレジ） */
+  | { id: "error"; title?: string; message: string; resume?: Screen }
   | { id: "pay-select" }
   | {
       id: "cash";
@@ -1101,6 +1102,37 @@ function leaveAdmin(): void {
   goIdle();
 }
 
+/**
+ * 一時ダイアログ（読取エラー・お預かり不足・同一 JAN など）。
+ * resume があれば閉じたあとそこへ戻す。
+ */
+function showNoticeDialog(opts: {
+  title: string;
+  message: string;
+  ms: number;
+  resume?: Screen;
+  sound?: "error" | "ok";
+}): void {
+  // エラー専用オーバーレイがあるので bumpFlash は使わない
+  if (flashTimer) {
+    window.clearTimeout(flashTimer);
+    flashTimer = null;
+  }
+  state.flash = null;
+  if (errorTimer) window.clearTimeout(errorTimer);
+  if (opts.sound === "ok") withSound(playSuccess);
+  else withSound(playError);
+  setScreen({
+    id: "error",
+    title: opts.title,
+    message: opts.message,
+    resume: opts.resume,
+  });
+  errorTimer = window.setTimeout(() => {
+    if (state.screen.id === "error") dismissError();
+  }, opts.ms);
+}
+
 function handleProductScan(raw: string): void {
   const result = normalizeAndValidate(raw);
   if (!result.ok) {
@@ -1115,21 +1147,17 @@ function handleProductScan(raw: string): void {
         : result.reason === "bad_length"
           ? `このバーコードは読み取れませんでした（桁数が違います）${receivedHint}`
           : "このバーコードは読み取れませんでした";
-    withSound(playError);
-    // エラー専用オーバーレイがあるので bumpFlash は使わない
-    // （flash 解除の remount でダイアログが二度動いて見える）
-    if (flashTimer) {
-      window.clearTimeout(flashTimer);
-      flashTimer = null;
-    }
-    state.flash = null;
-    if (errorTimer) window.clearTimeout(errorTimer);
-    setScreen({ id: "error", message });
-    errorTimer = window.setTimeout(() => {
-      if (state.screen.id === "error") goRegister();
-    }, 2200);
+    showNoticeDialog({
+      title: `${R.yomitori()}れませんでした`,
+      message,
+      ms: 2200,
+    });
     return;
   }
+
+  const alreadyInCart = state.cart.lines.some(
+    (l) => l.jan === result.normalized,
+  );
 
   let product = getProduct(result.normalized);
   if (!product) {
@@ -1143,11 +1171,23 @@ function handleProductScan(raw: string): void {
 
   state.cart = addProduct(state.cart, product);
   state.lastProduct = product;
-  withSound(playSuccess);
-  speak(product.name, state.settings.speechEnabled);
-  bumpFlash("ok");
-  if (state.screen.id !== "register") goRegister();
-  else render();
+
+  if (alreadyInCart) {
+    speak(product.name, state.settings.speechEnabled);
+    showNoticeDialog({
+      title: `同じ${R.shouhin()}がスキャンされました`,
+      message: `${product.name}（JAN ${result.normalized}）を追加しました`,
+      ms: 3000,
+      resume: { id: "register" },
+      sound: "ok",
+    });
+  } else {
+    withSound(playSuccess);
+    speak(product.name, state.settings.speechEnabled);
+    bumpFlash("ok");
+    if (state.screen.id !== "register") goRegister();
+    else render();
+  }
 
   // 裏で enrichment（失敗しても遊び継続）
   void enrichProduct(result.normalized, state.settings).then((updated) => {
@@ -1157,6 +1197,8 @@ function handleProductScan(raw: string): void {
       state.lastProduct = updated;
       state.statusNote = "名前・価格を取得しました";
     }
+    // 同一 JAN ダイアログ表示中は上書きしない（閉じたあとレジで見える）
+    if (state.screen.id === "error") return;
     render();
   });
 }
@@ -1167,8 +1209,10 @@ function dismissError(): void {
     errorTimer = null;
   }
   if (state.screen.id === "error") {
+    const resume = state.screen.resume;
     ignoreUndoUntil = performance.now() + 1200;
-    goRegister();
+    if (resume) setScreen(resume);
+    else goRegister();
   }
 }
 
@@ -1525,9 +1569,19 @@ function confirmCash(): void {
   const total = state.screen.total;
   const tenderNum = Number(state.screen.tender || "0");
   if (!Number.isFinite(tenderNum) || tenderNum < total) {
-    state.statusNote = "お預かり金額が不足しています";
-    withSound(playError);
-    render();
+    const resume: Screen = {
+      id: "cash",
+      tender: state.screen.tender,
+      change: null,
+      total,
+    };
+    showNoticeDialog({
+      title: `${R.azukari()}が足りません`,
+      message: `${R.goukei()} ${formatYen(total)} に対し、${R.azukari()} ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう一度入力してください。`,
+      ms: 2500,
+      resume,
+      sound: "error",
+    });
     return;
   }
   const change = tenderNum - total;
@@ -2224,8 +2278,11 @@ function renderOverlay(): string {
   if (s.id === "register") return "";
 
   if (s.id === "error") {
+    const title = s.title?.trim()
+      ? s.title
+      : `${R.yomitori()}れませんでした`;
     return `<div class="overlay"><div class="panel error-panel">
-      <h2>${R.yomitori()}れませんでした</h2>
+      <h2>${title}</h2>
       <p class="big">${escapeHtml(s.message)}</p>
       <p class="lead">Esc で${R.modoru()}</p>
     </div></div>`;
@@ -2758,6 +2815,44 @@ function applyLocalProxySettings(url: string): void {
   saveSettings(state.settings);
 }
 
+/** リロード時、既に起動中の宅内プロキシへ自動接続を試みる */
+async function tryAutoConnectProxy(): Promise<void> {
+  const hadUrl = Boolean(state.settings.apiBaseUrl.trim());
+  state.proxyHealth = {
+    ...state.proxyHealth,
+    status: "checking",
+    error: null,
+  };
+  const result = await checkProxyHealth(state.settings.apiBaseUrl);
+  const checkedAt = new Date().toISOString();
+  if (!result.ok) {
+    state.proxyHealth = {
+      status: "fail",
+      checkedAt,
+      checkedUrl: result.checkedUrl,
+      yahoo: null,
+      certifi: null,
+      error: result.error ?? "接続できませんでした",
+    };
+    // 起動時の失敗は静かに（管理画面の手動確認用に状態だけ残す）
+    return;
+  }
+  applyLocalProxySettings(result.checkedUrl);
+  const certifi = typeof result.certifi === "boolean" ? result.certifi : null;
+  state.proxyHealth = {
+    status: "ok",
+    checkedAt,
+    checkedUrl: result.checkedUrl,
+    yahoo: Boolean(result.yahoo),
+    certifi,
+    error: null,
+  };
+  if (!hadUrl) {
+    state.statusNote = "宅内プロキシに自動接続しました";
+    if (state.screen.id === "idle") render();
+  }
+}
+
 function wireProxyGuideUi(): void {
   if (state.screen.id !== "admin" || state.screen.tab !== "settings") return;
 
@@ -2943,6 +3038,8 @@ async function boot(): Promise<void> {
   });
 
   render();
+  // プロキシが既に起動していれば URL 保存＋外部DB補助 ON（失敗は黙ってスキップ）
+  void tryAutoConnectProxy();
 }
 
 void boot();
