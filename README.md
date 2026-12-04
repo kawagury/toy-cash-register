@@ -149,12 +149,14 @@ TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 
 | やり方 | 操作 |
 | --- | --- |
+| 操作コード | `TCR:CMD:SHUTDOWN`（確認ダイアログ→はい／いいえ。localhost proxy 必須） |
 | 管理メニュー | 「キオスクを閉じる」「シャットダウン」（`,` で管理へ。localhost proxy 必須） |
-| キーボード | `Alt`+`F4` |
-| ターミナル／SSH | `pkill -f chromium` |
+| キーボード | `Alt`+`F4`（フォーカス中のキオスクを閉じる。dual なら本体とパッドそれぞれ） |
+| ターミナル／SSH | `pkill -f chromium`（本体＋パッドまとめて終了） |
 | 自動起動を止める | `bash scripts/pi-autostart/uninstall.sh` |
 
-シャットダウンが失敗するときは、Pi で `sudo -n systemctl poweroff` が通るよう設定してください（proxy は localhost のみ受付）。無効化: `TCR_ALLOW_SYSTEM_CONTROL=0`。
+再ログイン／再起動後にまたキオスクが要る場合は uninstall 不要です。  
+シャットダウン失敗時は Pi で `sudo -n systemctl poweroff` が通るか確認。無効化: `TCR_ALLOW_SYSTEM_CONTROL=0`。
 
 ## キー／操作コード（スキャナ HID）
 
