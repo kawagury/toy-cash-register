@@ -25,6 +25,8 @@ export type AppCommand =
   | "PAY:QR"
   | "PAY:CPM"
   | "PAY:MPM"
+  /** スマホ画面読み取り待ちで、客の決済コードの代わりに読むデモ用 */
+  | "PAY:CPM:OK"
   | "CONFIRM"
   | "SETTINGS"
   | "SOUND"
@@ -45,6 +47,7 @@ const BASE_COMMANDS = [
   "PAY:QR",
   "PAY:CPM",
   "PAY:MPM",
+  "PAY:CPM:OK",
   "CONFIRM",
   "SETTINGS",
   "SOUND",
@@ -70,6 +73,22 @@ export function parseCommand(text: string): AppCommand | null {
   const rest = t.slice(CMD_PREFIX.length);
   if (COMMAND_SET.has(rest)) return rest as AppCommand;
   return null;
+}
+
+/**
+ * スキャナの逐次入力向け。いまの文字列が他コマンドの接頭辞ならまだ確定しない。
+ * 例: PAY:CPM は PAY:CPM:OK の手前なので即確定しない。
+ */
+export function parseCompleteCommand(text: string): AppCommand | null {
+  const cmd = parseCommand(text);
+  if (!cmd) return null;
+  const rest = text.trim().toUpperCase().slice(CMD_PREFIX.length);
+  for (const candidate of COMMAND_SET) {
+    if (candidate !== rest && candidate.startsWith(rest)) {
+      return null;
+    }
+  }
+  return cmd;
 }
 
 export function commandPayload(cmd: AppCommand): string {
@@ -130,6 +149,13 @@ export const OPERATION_SHEET_LIST: {
     label: "カメラで読み取り（旧MPM）",
     cmd: "PAY:MPM",
     key: "2",
+    group: "action",
+  },
+  {
+    // スマホ画面読み取り待ちで、客の決済QRの代わりに読む
+    label: "スマホ決済コード（デモ・客画面の代わり）",
+    cmd: "PAY:CPM:OK",
+    key: "（読取）",
     group: "action",
   },
   { label: "お預かり確定／読取完了", cmd: "CONFIRM", key: "Enter", group: "action" },
