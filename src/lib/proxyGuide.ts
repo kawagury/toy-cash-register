@@ -254,3 +254,41 @@ export async function copyText(text: string): Promise<boolean> {
     }
   }
 }
+
+export type SystemControlAction = "close-kiosk" | "shutdown";
+
+/**
+ * 管理画面から localhost proxy 経由でキオスク終了／シャットダウン。
+ * Pi のキオスクでは window.close() が効かないため proxy 側でプロセス／電源を扱う。
+ */
+export async function postSystemControl(
+  action: SystemControlAction,
+  apiBaseUrl = DEFAULT_LOCAL_PROXY_URL,
+): Promise<{ ok: boolean; error?: string }> {
+  const base = normalizeProxyBaseUrl(apiBaseUrl);
+  const path =
+    action === "shutdown" ? "api/system/shutdown" : "api/system/close-kiosk";
+  try {
+    const res = await fetch(new URL(path, base), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { message?: string; error?: string };
+        detail = body.message || body.error || detail;
+      } catch {
+        /* ignore */
+      }
+      return { ok: false, error: detail };
+    }
+    return { ok: true };
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "proxy に接続できませんでした";
+    return { ok: false, error: message };
+  }
+}

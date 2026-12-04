@@ -7,6 +7,8 @@ docker/proxy と同 API:
   GET /api/lookup?jan=...
   POST /api/pad          パッド→本体メッセージ投稿（別 Chromium キオスク連携）
   GET  /api/pad?since=N  長ポーリングで新着取得
+  POST /api/system/close-kiosk   キオスク Chromium を終了（localhost のみ）
+  POST /api/system/shutdown      OS シャットダウン（localhost のみ）
 
 優先順位:
   1. Yahoo（Client ID があるとき・名前＋価格）
@@ -33,6 +35,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -71,6 +74,13 @@ _pad_cv = threading.Condition(_pad_lock)
 _pad_seq = 0
 _pad_msgs: deque[tuple[int, dict[str, Any]]] = deque(maxlen=200)
 PAD_POLL_TIMEOUT_SEC = float(os.environ.get("PAD_POLL_TIMEOUT_SEC", "25"))
+# 管理画面からのキオスク終了／シャットダウン（localhost のみ）。0 で無効
+ALLOW_SYSTEM_CONTROL = os.environ.get("TCR_ALLOW_SYSTEM_CONTROL", "1").strip() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 
 
 def pad_publish(msg: dict[str, Any]) -> int:
@@ -100,6 +110,82 @@ def pad_poll(since: int, timeout_sec: float) -> tuple[int, list[dict[str, Any]]]
             if remaining <= 0:
                 return _pad_seq, []
             _pad_cv.wait(timeout=remaining)
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").strip().lower()
+    if h.startswith("::ffff:"):
+        h = h[7:]
+    return h in ("127.0.0.1", "::1", "localhost")
+
+
+def schedule_close_kiosk() -> str:
+    """レスポンス返却後に Chromium キオスクを終了する。"""
+
+    def _run() -> None:
+        time.sleep(0.5)
+        if sys.platform == "win32":
+            for image in ("chrome.exe", "chromium.exe", "msedge.exe"):
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", image],
+                    check=False,
+                    capture_output=True,
+                )
+            return
+        # プロファイル名で絞り、通常ブラウザを巻き込みにくくする
+        patterns = (
+            "chromium-kiosk",
+            "chromium-pad",
+            "chromium.*--kiosk",
+            "chromium-browser.*--kiosk",
+        )
+        for pat in patterns:
+            subprocess.run(["pkill", "-f", pat], check=False, capture_output=True)
+        # 残る場合の保険（Pi キオスク専用機想定）
+        subprocess.run(["pkill", "-f", "chromium"], check=False, capture_output=True)
+
+    threading.Thread(target=_run, daemon=True, name="tcr-close-kiosk").start()
+    return "closing"
+
+
+def schedule_shutdown() -> str:
+    """レスポンス返却後に電源オフを試みる（失敗しても例外は外へ出さない）。"""
+
+    def _run() -> None:
+        time.sleep(0.8)
+        if sys.platform == "win32":
+            subprocess.run(
+                ["shutdown", "/s", "/t", "0"],
+                check=False,
+                capture_output=True,
+            )
+            return
+        candidates = (
+            ["systemctl", "poweroff"],
+            ["sudo", "-n", "systemctl", "poweroff"],
+            ["shutdown", "-h", "now"],
+            ["sudo", "-n", "shutdown", "-h", "now"],
+            ["/sbin/poweroff"],
+            ["sudo", "-n", "/sbin/poweroff"],
+        )
+        for cmd in candidates:
+            try:
+                proc = subprocess.run(cmd, check=False, capture_output=True, timeout=5)
+                if proc.returncode == 0:
+                    print(f"[tcr-proxy] shutdown via {' '.join(cmd)}", flush=True)
+                    return
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"[tcr-proxy] shutdown try failed ({cmd}): {exc}", file=sys.stderr)
+        print(
+            "[tcr-proxy] shutdown に失敗しました。"
+            " パスワード無しの systemctl poweroff を許可するか、"
+            " 手動で電源オフしてください。",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    threading.Thread(target=_run, daemon=True, name="tcr-shutdown").start()
+    return "shutting_down"
 
 
 def normalize_jan_digits(raw: str) -> str:
@@ -507,30 +593,70 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:  # noqa: N802
         self._send_json(204, {})
 
+    def _read_json_body(self, max_len: int = 16_384) -> dict[str, Any] | None:
+        length = int(self.headers.get("Content-Length") or "0")
+        if length < 0 or length > max_len:
+            return None
+        if length == 0:
+            return {}
+        try:
+            raw = self.rfile.read(length)
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path or "/"
+
+        if path in ("/api/system/close-kiosk", "/api/system/shutdown"):
+            if not ALLOW_SYSTEM_CONTROL:
+                self._send_json(
+                    403,
+                    {
+                        "error": "disabled",
+                        "message": "TCR_ALLOW_SYSTEM_CONTROL=0 のため無効です。",
+                    },
+                )
+                return
+            if not _is_loopback_host(self.client_address[0]):
+                self._send_json(
+                    403,
+                    {
+                        "error": "forbidden",
+                        "message": "localhost からのみ実行できます。",
+                    },
+                )
+                return
+            # body は任意（空でも可）
+            _ = self._read_json_body()
+            if path.endswith("close-kiosk"):
+                status = schedule_close_kiosk()
+                self._send_json(200, {"ok": True, "action": "close-kiosk", "status": status})
+                return
+            status = schedule_shutdown()
+            self._send_json(200, {"ok": True, "action": "shutdown", "status": status})
+            return
+
         if path != "/api/pad":
             self._send_json(
                 404,
                 {
                     "error": "not_found",
-                    "message": "未知のパスです。POST /api/pad を確認してください。",
+                    "message": (
+                        "未知のパスです。POST /api/pad または "
+                        "POST /api/system/close-kiosk|shutdown を確認してください。"
+                    ),
                 },
             )
             return
-        length = int(self.headers.get("Content-Length") or "0")
-        if length <= 0 or length > 16_384:
+        data = self._read_json_body()
+        if data is None:
+            self._send_json(400, {"error": "invalid_json"})
+            return
+        if not data:
             self._send_json(400, {"error": "invalid_body"})
-            return
-        try:
-            raw = self.rfile.read(length)
-            data = json.loads(raw.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            self._send_json(400, {"error": "invalid_json"})
-            return
-        if not isinstance(data, dict):
-            self._send_json(400, {"error": "invalid_json"})
             return
         # 最低限の形だけ見る（本体／パッド側で詳細検証）
         if data.get("v") != 1 or not isinstance(data.get("type"), str):
@@ -556,6 +682,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
                         "lookup": "GET /api/lookup?jan=...",
                         "pad_post": "POST /api/pad",
                         "pad_poll": "GET /api/pad?since=0",
+                        "close_kiosk": "POST /api/system/close-kiosk",
+                        "shutdown": "POST /api/system/shutdown",
                     },
                     "note": (
                         "商品が見つからない lookup は 404 を返します"
@@ -575,6 +703,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "books": True,
                     "certifi": _using_certifi,
                     "pad": True,
+                    "systemControl": ALLOW_SYSTEM_CONTROL,
                 },
             )
             return
@@ -644,7 +773,8 @@ def main(argv: list[str] | None = None) -> None:
                 "Usage: python -m local_proxy [--host HOST] [--port PORT] "
                 "[--config PATH] [--no-prompt]\n"
                 "Env: YAHOO_CLIENT_ID, PORT, HOST, CORS_ORIGIN, "
-                "LOOKUP_TIMEOUT_SEC, YAHOO_TIMEOUT_SEC, ESTIMATED_PRICE_YEN\n"
+                "LOOKUP_TIMEOUT_SEC, YAHOO_TIMEOUT_SEC, ESTIMATED_PRICE_YEN, "
+                "TCR_ALLOW_SYSTEM_CONTROL, PAD_POLL_TIMEOUT_SEC\n"
                 "Windows 推奨: pip install -r local_proxy/requirements.txt"
             )
             return

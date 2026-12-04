@@ -55,6 +55,7 @@ import {
   DEFAULT_LOCAL_PROXY_URL,
   isProxyTargetOs,
   PI_KIOSK_APP_URL,
+  postSystemControl,
   PROXY_SETUP_SNIPPET,
   PROXY_TARGET_OS_OPTIONS,
   proxyTargetOsLabel,
@@ -2090,6 +2091,16 @@ function renderSettingsTab(): string {
         </div>
         <pre class="proxy-code" id="pi-autostart-uninstall-snippet" hidden>${escapeHtml(buildPiAutostartUninstallCmd())}</pre>
       </section>
+
+      <section class="pi-power-guide" aria-labelledby="pi-power-title">
+        <h4 id="pi-power-title">キオスク終了／シャットダウン</h4>
+        <p class="lead muted">キオスクでは <code>window.close()</code> が効かないため、宅内 proxy（localhost）経由で Chromium を終了／電源オフします。proxy 未起動時は使えません。</p>
+        <p class="lead muted settings-hint">シャットダウンに失敗する場合は、Pi で <code>sudo -n systemctl poweroff</code> が通るよう（パスワード無し）設定してください。</p>
+        <div class="admin-actions">
+          <button type="button" class="btn" id="btn-close-kiosk" data-nav="close-kiosk">キオスクを閉じる</button>
+          <button type="button" class="btn danger" id="btn-shutdown" data-nav="shutdown">シャットダウン</button>
+        </div>
+      </section>
     </section>
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
@@ -3015,6 +3026,56 @@ function wireProxyGuideUi(): void {
       ? `起動コマンドをコピーしました（${osLabel}・Client ID 入り）`
       : `起動コマンドをコピーしました（${osLabel}・Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま）`;
     void flashCopy(cmd, msg);
+  });
+
+  root.querySelector("#btn-close-kiosk")?.addEventListener("click", () => {
+    void (async () => {
+      if (
+        !window.confirm(
+          "キオスク（本体・パッドの Chromium）を閉じますか？\n再ログイン／再起動するとまた自動起動します。",
+        )
+      ) {
+        return;
+      }
+      const base = state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
+      const result = await postSystemControl("close-kiosk", base);
+      if (!result.ok) {
+        state.proxyGuideMessage = `キオスクを閉じられませんでした: ${result.error ?? "不明"}（proxy 起動と宅内API URL を確認）`;
+        render();
+        return;
+      }
+      state.proxyGuideMessage = "キオスク終了を要求しました…";
+      render();
+      try {
+        window.close();
+      } catch {
+        /* kiosk では無視 */
+      }
+    })();
+  });
+
+  root.querySelector("#btn-shutdown")?.addEventListener("click", () => {
+    void (async () => {
+      if (
+        !window.confirm(
+          "この Raspberry Pi（または PC）をシャットダウンしますか？\n保存していない作業は失われます。",
+        )
+      ) {
+        return;
+      }
+      if (!window.confirm("本当にシャットダウンしますか？")) {
+        return;
+      }
+      const base = state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
+      const result = await postSystemControl("shutdown", base);
+      if (!result.ok) {
+        state.proxyGuideMessage = `シャットダウンを要求できませんでした: ${result.error ?? "不明"}`;
+        render();
+        return;
+      }
+      state.proxyGuideMessage = "シャットダウンを要求しました…";
+      render();
+    })();
   });
 
   root.querySelector("#btn-copy-pi-autostart")?.addEventListener("click", () => {
