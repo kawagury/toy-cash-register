@@ -613,7 +613,8 @@ function hasScanDraft(): boolean {
 function maybeCommitCommandDraft(): boolean {
   const buffered = (hiddenInput?.value || scanDraft).trim();
   if (!buffered || !isCommandPayload(buffered)) return false;
-  if (!parseCommand(buffered)) return false;
+  // PAY:CPM など、より長いコマンド（PAY:CPM:OK）の接頭辞では確定しない
+  if (!parseCompleteCommand(buffered)) return false;
   clearScanDraft();
   noteCommandConsumedFromScan();
   onScanLine(buffered);
@@ -1433,6 +1434,17 @@ function dispatchCommand(cmd: AppCommand): void {
       }
       return;
     }
+    case "PAY:CPM:OK": {
+      // 客のスマホ決済コードの代わり（印刷デモ用）
+      if (
+        screen.id === "cashless" &&
+        screen.mode === "cpm" &&
+        screen.phase === "ready"
+      ) {
+        beginCashlessProcessing();
+      }
+      return;
+    }
     case "CONFIRM": {
       if (screen.id === "idle") {
         startSession();
@@ -1442,9 +1454,10 @@ function dispatchCommand(cmd: AppCommand): void {
         confirmCash();
       } else if (
         screen.id === "cashless" &&
-        screen.mode === "mpm" &&
-        screen.phase === "ready"
+        screen.phase === "ready" &&
+        (screen.mode === "mpm" || screen.mode === "cpm")
       ) {
+        // MPM: 「読み取りました」相当 / CPM: デモコード代わりにも可
         beginCashlessProcessing();
       } else if (screen.id === "confirm-clear") {
         if (!staffAssistUnlocked) {
@@ -2377,6 +2390,7 @@ function renderOverlay(): string {
           <p class="lead">${R.kyaku()}のスマホ${R.gamen()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
           <p class="big muted">${R.scanMachi()}</p>
           <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
+          <p class="lead muted">デモ用: <code>TCR:CMD:PAY:CPM:OK</code>（印刷シートの「スマホ決済コード」）</p>
           <p class="lead">Esc で${R.modoru()}</p>
         </div></div>`;
       }

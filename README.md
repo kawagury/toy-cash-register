@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.11**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.12**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -114,6 +114,7 @@ chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
 | `M` | `TCR:CMD:PAY:CASH` | 現金 |
 | `Q` | `TCR:CMD:PAY:QR` | キャッシュレス（方式選択へ） |
 | `1`（方式選択） | `TCR:CMD:PAY:CPM` | スマホ画面を読み取り（客のコードをスキャナで読む） |
+| （読取） | `TCR:CMD:PAY:CPM:OK` | スマホ画面読み取り待ちで、客の決済コードの代わり（デモ印刷用） |
 | `2`（方式選択） | `TCR:CMD:PAY:MPM` | カメラで読み取り（画面にコード表示→客のカメラ） |
 | `Enter` | `TCR:CMD:CONFIRM` | お預かり確定／カメラ読取「読み取りました」／ありがとう画面の解除 |
 | `S` | `TCR:CMD:SOUND` | 効果音 ON/OFF |

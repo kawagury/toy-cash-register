@@ -244,6 +244,12 @@
       ポイントカード本体は固定ペイロードではなく、ポイントカードスキャン画面で任意のバーコードを読み取ります（印刷シートの「ポイントカードあり」のあと）。スキャン画面の「<ruby>取消<rt>とりけし</rt></ruby>」はスキップして商品スキャンへ進めます。
     </p>
     <p class="footer-note">
+      <strong>スマホ画面を読み取り:</strong>
+      方式選択のあと「スキャン待ち」になったら、客のスマホの代わりに
+      <code style="display:inline">TCR:CMD:PAY:CPM:OK</code>
+      （「スマホ決済コード」カード）を読んでください。任意のバーコードでも進みます（デモ）。
+    </p>
+    <p class="footer-note">
       <strong>セルフレジ:</strong>
       <ruby>取消<rt>とりけし</rt></ruby>／<ruby>全<rt>ぜん</rt></ruby>クリアは通常<ruby>操作<rt>そうさ</rt></ruby>では<ruby>使<rt>つか</rt></ruby>えません。
       <ruby>店員<rt>てんいん</rt></ruby><ruby>呼出<rt>よびだし</rt></ruby>のあと、<ruby>解除<rt>かいじょ</rt></ruby>コード（<code style="display:inline">TCR:CMD:STAFF:ACK</code>）または<ruby>管理<rt>かんり</rt></ruby>キー（<code style="display:inline">,</code>）で<ruby>解除<rt>かいじょ</rt></ruby>してから、<kbd>Esc</kbd>で行選択取消・<code style="display:inline">C</code>で全クリアします。
@@ -274,6 +280,7 @@
         ["キャッシュレス", "TCR:CMD:PAY:QR", "Q", "action", "キャッシュレス"],
         [`スマホ${rb("画面", "がめん")}を${rb("読", "よ")}み${rb("取", "と")}り`, "TCR:CMD:PAY:CPM", "1", "action", "スマホ画面を読み取り（旧CPM）"],
         [`カメラで${rb("読", "よ")}み${rb("取", "と")}り`, "TCR:CMD:PAY:MPM", "2", "action", "カメラで読み取り（旧MPM）"],
+        [`スマホ${rb("決済", "けっさい")}コード（デモ・${rb("客", "きゃく")}${rb("画面", "がめん")}の${rb("代", "か")}${rb("わり", "わり")}）`, "TCR:CMD:PAY:CPM:OK", "（読取）", "action", "スマホ決済コード（デモ・客画面の代わり）"],
         [`お${rb("預", "あず")}かり${rb("確定", "かくてい")}／${rb("読取完了", "よみとりかんりょう")}`, "TCR:CMD:CONFIRM", "Enter", "action", "お預かり確定／読取完了"],
         [`${rb("効果音", "こうかおん")}`, "TCR:CMD:SOUND", "S", "action", "効果音"],
         ["管理メニュー", "TCR:CMD:SETTINGS", ",", "action", "管理メニュー"],
