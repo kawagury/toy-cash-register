@@ -1131,6 +1131,7 @@ function leaveAdmin(): void {
 /**
  * 一時ダイアログ（読取エラー・お預かり不足・同一 JAN など）。
  * resume があれば閉じたあとそこへ戻す。
+ * title / message はふりがな用 HTML 可（動的な商品名などは呼び出し側で escapeHtml）。
  */
 function showNoticeDialog(opts: {
   title: string;
@@ -1167,12 +1168,13 @@ function handleProductScan(raw: string): void {
       received && /^\d+$/.test(received)
         ? `（受信 ${received.length}桁: ${received}）`
         : "";
+    const hintHtml = receivedHint ? escapeHtml(receivedHint) : "";
     const message =
       result.reason === "bad_check_digit"
-        ? `このバーコードは読み取れませんでした（チェックディジット不一致）${receivedHint}`
+        ? `このバーコードは${R.yomitori()}れませんでした（チェックディジット${R.fuiitchi()}）${hintHtml}`
         : result.reason === "bad_length"
-          ? `このバーコードは読み取れませんでした（桁数が違います）${receivedHint}`
-          : "このバーコードは読み取れませんでした";
+          ? `このバーコードは${R.yomitori()}れませんでした（${R.keta()}${R.suu()}が${R.chigaimasu()}）${hintHtml}`
+          : `このバーコードは${R.yomitori()}れませんでした`;
     showNoticeDialog({
       title: `${R.yomitori()}れませんでした`,
       message,
@@ -1202,7 +1204,7 @@ function handleProductScan(raw: string): void {
     speak(product.name, state.settings.speechEnabled);
     showNoticeDialog({
       title: `同じ${R.shouhin()}がスキャンされました`,
-      message: `${product.name}（JAN ${result.normalized}）を追加しました`,
+      message: `${escapeHtml(product.name)}（JAN ${escapeHtml(result.normalized)}）を${R.tsuika()}しました`,
       ms: 3000,
       resume: { id: "register" },
       sound: "ok",
@@ -1631,9 +1633,8 @@ function confirmCash(): void {
       total,
     };
     showNoticeDialog({
-      // ダイアログ本文は escapeHtml するため、ふりがな HTML（R.*）は入れない
-      title: "お預かり金額が不足しています",
-      message: `合計 ${formatYen(total)} に対し、お預かり ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう一度入力してください。`,
+      title: `${R.azukari()}${R.kingaku()}が${R.fusoku()}しています`,
+      message: `${R.goukei()} ${formatYen(total)} に${R.taishi()}、${R.azukari()} ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう${R.ichido()}${R.nyuuryoku()}してください。`,
       ms: 15_000,
       resume,
       sound: "error",
@@ -2365,9 +2366,10 @@ function renderOverlay(): string {
     const title = s.title?.trim()
       ? s.title
       : `${R.yomitori()}れませんでした`;
+    // title / message は子供向けふりがな HTML を含む（動的値は呼び出し側で escape）
     return `<div class="overlay"><div class="panel error-panel">
       <h2>${title}</h2>
-      <p class="big">${escapeHtml(s.message)}</p>
+      <p class="big">${s.message}</p>
       <p class="lead">Esc / Enter で${R.modoru()}</p>
     </div></div>`;
   }
