@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.13**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.14**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -88,18 +88,28 @@ VITE_BASE=/ npm run dev    # ルート配信で試すとき
 
 ## Raspberry Pi キオスク想定
 
-専用パッケージは保留です。Pages（または宅内静的配信）を Chromium キオスクで開きます。
+専用パッケージは保留です。Pages（または宅内静的配信）を Chromium キオスクで開き、同じ Pi で local_proxy を常駐させます。
 
-1. Chromium をキオスクで Pages URL（または宅内静的サーバ）を開く
-2. OS／ディスプレイ設定でモニタを **portrait 回転**
-3. USB HID スキャナとキーボードを接続
-4. フォーカスはアプリ側でスキャン入力へ自動復帰
-
-例（参考）:
+**ブラウザだけでは自動起動を設定できません。** 管理メニュー「Raspberry Pi 自動起動」からコマンドをコピーするか、リポジトリで次を1回実行します。
 
 ```bash
-chromium-browser --kiosk --app=https://kawagury.github.io/toy-cash-register/
+cd ~/toy-cash-register   # 展開先に合わせる
+# 任意: cp local_proxy/config.local.example.json local_proxy/config.local.json  # Client ID
+bash scripts/pi-autostart/install.sh
+# 再起動 → proxy（systemd --user）＋ Chromium キオスク（autostart）
 ```
+
+解除: `bash scripts/pi-autostart/uninstall.sh`
+
+手作業の要点:
+
+1. リポジトリ取得・venv／Client ID（上記スクリプトが venv も用意）
+2. OS／ディスプレイ設定でモニタを **portrait 回転**（スクリプトでは触らない）
+3. デスクトップ自動ログイン推奨（キオスクはログイン後に起動）
+4. USB HID スキャナとキーボードを接続
+5. 管理メニューで起動確認（`/health`＋lookup）
+
+キオスク URL を変える例: `TCR_APP_URL=http://127.0.0.1:4173/toy-cash-register/ bash scripts/pi-autostart/install.sh`
 
 ## キー／操作コード（スキャナ HID）
 

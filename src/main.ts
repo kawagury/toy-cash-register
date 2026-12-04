@@ -47,11 +47,14 @@ import {
   type AppSettings,
 } from "./lib/settings";
 import {
+  buildPiAutostartInstallCmd,
+  buildPiAutostartUninstallCmd,
   buildProxyStartCmd,
   checkProxyHealth,
   copyText,
   DEFAULT_LOCAL_PROXY_URL,
   isProxyTargetOs,
+  PI_KIOSK_APP_URL,
   PROXY_SETUP_SNIPPET,
   PROXY_TARGET_OS_OPTIONS,
   proxyTargetOsLabel,
@@ -2018,7 +2021,7 @@ function renderSettingsTab(): string {
     <section class="proxy-guide" aria-labelledby="proxy-guide-title">
       <h3 id="proxy-guide-title">ローカルプロキシ</h3>
       <p class="lead muted">ブラウザだけでは Client ID を安全に保持して Yahoo を呼べません。同じ PC／Pi で Python プロキシを起動し、この画面から接続確認します。</p>
-      <p class="proxy-limit"><strong>できないこと:</strong> OS インストーラの自動実行や、ブラウザから Client ID を秘匿したまま Yahoo を直接呼ぶこと（ブラウザの権限外です）。ターミナルでの起動は手作業が必要です。</p>
+      <p class="proxy-limit"><strong>できないこと:</strong> OS インストーラの自動実行、電源投入時の自動起動のブラウザからの設定、ブラウザから Client ID を秘匿したまま Yahoo を直接呼ぶこと（ブラウザの権限外です）。ターミナルでの起動・自動起動スクリプト実行は手作業が必要です。</p>
 
       <ol class="proxy-steps">
         <li><strong>取得</strong>（Mac / Windows / Pi 共通）: ZIP 展開、または clone</li>
@@ -2064,6 +2067,18 @@ function renderSettingsTab(): string {
         </div>
         ${renderProxyHealthCard()}
       </div>
+
+      <section class="pi-autostart-guide" aria-labelledby="pi-autostart-title">
+        <h4 id="pi-autostart-title">Raspberry Pi 自動起動（ページ＋proxy）</h4>
+        <p class="lead muted">ブラウザだけでは systemd／キオスク自動起動を設定できません。下をコピーして <strong>Pi のターミナルで1回</strong>実行してください（再起動後に proxy と Chromium キオスクが立ち上がります）。</p>
+        <p class="lead muted settings-hint">既定ページ: <code>${escapeHtml(PI_KIOSK_APP_URL)}</code>。Client ID は <code>local_proxy/config.local.json</code> へ（スクリプトは秘密を埋め込みません）。画面の縦回転は OS 側で。</p>
+        <pre class="proxy-code" id="pi-autostart-install-snippet">${escapeHtml(buildPiAutostartInstallCmd())}</pre>
+        <div class="admin-actions">
+          <button type="button" class="btn primary" id="btn-copy-pi-autostart">自動起動コマンドをコピー</button>
+          <button type="button" class="btn" id="btn-copy-pi-uninstall">解除コマンドをコピー</button>
+        </div>
+        <pre class="proxy-code" id="pi-autostart-uninstall-snippet" hidden>${escapeHtml(buildPiAutostartUninstallCmd())}</pre>
+      </section>
     </section>
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
@@ -2988,6 +3003,19 @@ function wireProxyGuideUi(): void {
       ? `起動コマンドをコピーしました（${osLabel}・Client ID 入り）`
       : `起動コマンドをコピーしました（${osLabel}・Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま）`;
     void flashCopy(cmd, msg);
+  });
+
+  root.querySelector("#btn-copy-pi-autostart")?.addEventListener("click", () => {
+    void flashCopy(
+      buildPiAutostartInstallCmd(),
+      "Pi 自動起動コマンドをコピーしました（ターミナルで1回実行）",
+    );
+  });
+  root.querySelector("#btn-copy-pi-uninstall")?.addEventListener("click", () => {
+    void flashCopy(
+      buildPiAutostartUninstallCmd(),
+      "Pi 自動起動の解除コマンドをコピーしました",
+    );
   });
 
   root.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {

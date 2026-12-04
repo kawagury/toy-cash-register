@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ToyCashRegister Kiosk
+Comment=Open ToyCashRegister in Chromium kiosk mode
+Exec=__CHROMIUM__ --kiosk --noerrdialogs --disable-infobars --disable-session-crashed-bubble --check-for-update-interval=31536000 --app=__APP_URL__
+X-GNOME-Autostart-enabled=true
+StartupNotify=false
+Terminal=false
+Categories=Utility;
