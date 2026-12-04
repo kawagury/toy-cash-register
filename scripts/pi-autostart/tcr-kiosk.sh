@@ -7,17 +7,24 @@
 #   TCR_CHROMIUM          chromium 実行ファイル
 #   TCR_KIOSK_OUTPUT      本体の出力名（例: HDMI-A-1）
 #   TCR_KIOSK_POSITION    本体座標 "X,Y"（OUTPUT より優先）
-#   TCR_KIOSK_SIZE        本体サイズ "WxH"
+#   TCR_KIOSK_SIZE        本体サイズ "WxH"（未指定なら付けない＝真っ白回避）
 #   TCR_KIOSK_PAD         auto|1|0（既定 auto=接続2枚以上ならパッドも起動）
 #   TCR_PAD_OUTPUT        パッドの出力名（未設定時は本体以外の先頭）
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
-#   TCR_PAD_SIZE          パッドサイズ "WxH"
-#   TCR_KIOSK_OZONE       既定 x11（Wayland でも位置指定を効かせる）
-#   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 3）
-set -euo pipefail
+#   TCR_PAD_SIZE          パッドサイズ "WxH"（未指定なら付けない）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto＝フラグなし。真っ白なら auto のまま）
+#   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
+set -uo pipefail
 
 CONFIG_DIR="${HOME}/.config/toy-cash-register"
 ENV_FILE="${CONFIG_DIR}/kiosk.env"
+LOG_FILE="${CONFIG_DIR}/kiosk.log"
+mkdir -p "${CONFIG_DIR}"
+
+# 以降のログをファイルへ（autostart でも原因を追える）
+exec >>"${LOG_FILE}" 2>&1
+echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk start ====="
+
 if [[ -f "${ENV_FILE}" ]]; then
   # shellcheck disable=SC1090
   set -a
@@ -28,9 +35,10 @@ fi
 
 APP_URL="${TCR_APP_URL:-https://kawagury.github.io/toy-cash-register/}"
 CHROMIUM="${TCR_CHROMIUM:-}"
-WAIT_SEC="${TCR_KIOSK_WAIT_SEC:-3}"
-OZONE="${TCR_KIOSK_OZONE:-x11}"
+WAIT_SEC="${TCR_KIOSK_WAIT_SEC:-5}"
+OZONE="${TCR_KIOSK_OZONE:-auto}"
 POSITION="${TCR_KIOSK_POSITION:-}"
+# サイズは明示指定時のみ（自動フル解像度指定が真っ白の原因になりやすい）
 SIZE="${TCR_KIOSK_SIZE:-}"
 OUTPUT="${TCR_KIOSK_OUTPUT:-}"
 PAD_MODE="${TCR_KIOSK_PAD:-auto}"
@@ -38,6 +46,8 @@ PAD_OUTPUT="${TCR_PAD_OUTPUT:-}"
 PAD_POSITION="${TCR_PAD_POSITION:-}"
 PAD_SIZE="${TCR_PAD_SIZE:-}"
 PAD_URL="${TCR_PAD_URL:-}"
+# 幾何からサイズを自動で埋めるか（既定 0＝しない）
+AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
 
 if [[ -z "${CHROMIUM}" ]]; then
   for c in chromium chromium-browser; do
@@ -60,7 +70,10 @@ if [[ -z "${PAD_URL}" ]]; then
   fi
 fi
 
-export DISPLAY="${DISPLAY:-:0}"
+# Wayland セッションでは無理に DISPLAY を上書きしない（X11 のときだけ補完）
+if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+  export DISPLAY=":0"
+fi
 
 # ログイン直後は出力が揃う前に起動することがある
 if [[ "${WAIT_SEC}" =~ ^[0-9]+$ ]] && (( WAIT_SEC > 0 )); then
@@ -69,11 +82,10 @@ fi
 
 xrandr_query() {
   if command -v xrandr >/dev/null 2>&1; then
-    xrandr --query 2>/dev/null || true
+    DISPLAY="${DISPLAY:-:0}" xrandr --query 2>/dev/null || true
   fi
 }
 
-# 戻り: NAME（空もあり）
 resolve_output_name() {
   local want="$1"
   local lines pick
@@ -100,7 +112,6 @@ resolve_output_name() {
   '
 }
 
-# 戻り: W H X Y
 resolve_geom_for_output() {
   local want="$1"
   local lines pick
@@ -139,7 +150,6 @@ count_connected() {
   printf '%s\n' "${lines}" | awk 'BEGIN{n=0} $2=="connected"{n++} END{print n+0}'
 }
 
-# 本体以外の最初の connected 出力名
 resolve_other_output() {
   local main_name="$1"
   local lines
@@ -151,9 +161,8 @@ resolve_other_output() {
 }
 
 apply_geom_to_vars() {
-  # $1=geom "W H X Y" → 名前付き変数へ（呼び出し側で eval しないよう注意）
   local geom="$1"
-  local prefix="$2" # main | pad
+  local prefix="$2"
   [[ -z "${geom}" ]] && return 0
   # shellcheck disable=SC2086
   set -- ${geom}
@@ -162,16 +171,53 @@ apply_geom_to_vars() {
     if [[ -z "${POSITION}" && -n "${x}" && -n "${y}" ]]; then
       POSITION="${x},${y}"
     fi
-    if [[ -z "${SIZE}" && -n "${w}" && -n "${h}" ]]; then
+    if [[ "${AUTO_SIZE}" == "1" && -z "${SIZE}" && -n "${w}" && -n "${h}" ]]; then
       SIZE="${w}x${h}"
     fi
   else
     if [[ -z "${PAD_POSITION}" && -n "${x}" && -n "${y}" ]]; then
       PAD_POSITION="${x},${y}"
     fi
-    if [[ -z "${PAD_SIZE}" && -n "${w}" && -n "${h}" ]]; then
+    if [[ "${AUTO_SIZE}" == "1" && -z "${PAD_SIZE}" && -n "${w}" && -n "${h}" ]]; then
       PAD_SIZE="${w}x${h}"
     fi
+  fi
+}
+
+# 前回異常終了の「復元しますか」で真っ白／詰まりになるのを防ぐ
+sanitize_chromium_profile() {
+  local profile="$1"
+  mkdir -p "${profile}/Default"
+  local prefs="${profile}/Default/Preferences"
+  local state="${profile}/Local State"
+  if [[ -f "${prefs}" ]]; then
+    sed -i \
+      -e 's/"exited_cleanly":\s*false/"exited_cleanly":true/g' \
+      -e 's/"exit_type":\s*"[^"]*"/"exit_type":"Normal"/g' \
+      "${prefs}" 2>/dev/null || true
+  fi
+  if [[ -f "${state}" ]]; then
+    sed -i 's/"exited_cleanly":\s*false/"exited_cleanly":true/g' "${state}" 2>/dev/null || true
+  fi
+}
+
+# labwc 等ではフルスクリーンが「ポインタのある出力」に付きやすい
+warp_pointer_to_pos() {
+  local pos="$1"
+  [[ -z "${pos}" ]] && return 0
+  local x y
+  x="${pos%,*}"
+  y="${pos#*,}"
+  [[ -z "${x}" || -z "${y}" ]] && return 0
+  # 中央付近へ（端だと別出力に吸われることがある）
+  if [[ "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
+    x=$((x + 80))
+    y=$((y + 80))
+  fi
+  if command -v xdotool >/dev/null 2>&1; then
+    DISPLAY="${DISPLAY:-:0}" xdotool mousemove "${x}" "${y}" 2>/dev/null || true
+  elif command -v wlrctl >/dev/null 2>&1; then
+    wlrctl pointer move "${x}" "${y}" 2>/dev/null || true
   fi
 }
 
@@ -185,7 +231,6 @@ case "${PAD_MODE}" in
   1|yes|true|on) LAUNCH_PAD=1 ;;
   0|no|false|off) LAUNCH_PAD=0 ;;
   *)
-    # auto
     if [[ "${CONNECTED_N}" =~ ^[0-9]+$ ]] && (( CONNECTED_N >= 2 )); then
       LAUNCH_PAD=1
     fi
@@ -198,18 +243,16 @@ if (( LAUNCH_PAD == 1 )); then
   fi
   PAD_GEOM="$(resolve_geom_for_output "${PAD_OUTPUT}")"
   apply_geom_to_vars "${PAD_GEOM}" pad
-  # 2枚目の幾何が取れない／本体と同じ座標なら誤爆回避でパッド起動をやめる
   if [[ -z "${PAD_POSITION}" ]]; then
-    echo "warn: パッド用モニタの座標が取れません。TCR_PAD_OUTPUT / TCR_PAD_POSITION を指定してください。" >&2
+    echo "warn: パッド用モニタの座標が取れません。TCR_PAD_OUTPUT / TCR_PAD_POSITION を指定してください。"
     LAUNCH_PAD=0
   elif [[ -n "${POSITION}" && "${PAD_POSITION}" == "${POSITION}" ]]; then
-    echo "warn: パッド座標が本体と同じです。TCR_PAD_OUTPUT を確認してください。" >&2
+    echo "warn: パッド座標が本体と同じです。TCR_PAD_OUTPUT を確認してください。"
     LAUNCH_PAD=0
   fi
 fi
 
 build_args() {
-  # 使い方: build_args POSITION SIZE USER_DATA_DIR → CHROME_ARGS 配列へ
   local pos="$1"
   local size="$2"
   local profile="$3"
@@ -218,8 +261,10 @@ build_args() {
     --noerrdialogs
     --disable-infobars
     --disable-session-crashed-bubble
+    --disable-restore-session-state
     --check-for-update-interval=31536000
     --no-first-run
+    --password-store=basic
     --user-data-dir="${profile}"
   )
   if [[ -n "${OZONE}" && "${OZONE}" != "auto" ]]; then
@@ -235,27 +280,36 @@ build_args() {
 
 MAIN_PROFILE="${CONFIG_DIR}/chromium-kiosk"
 PAD_PROFILE="${CONFIG_DIR}/chromium-pad"
-mkdir -p "${MAIN_PROFILE}" "${PAD_PROFILE}"
+sanitize_chromium_profile "${MAIN_PROFILE}"
+sanitize_chromium_profile "${PAD_PROFILE}"
 
 build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}"
 MAIN_ARGS=("${CHROME_ARGS[@]}")
 
-echo "[tcr-kiosk] main: ${APP_URL} pos=${POSITION:-?} size=${SIZE:-?} output=${MAIN_OUTPUT_NAME:-?}"
-"${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" &
+echo "session DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} ozone=${OZONE}"
+echo "main: ${APP_URL} pos=${POSITION:--} size=${SIZE:--} output=${MAIN_OUTPUT_NAME:--} connected=${CONNECTED_N}"
+warp_pointer_to_pos "${POSITION:-0,0}"
+# --app だけだと環境によって空白窓になることがあるので URL を末尾引数でも渡す
+"${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" "${APP_URL}" &
 MAIN_PID=$!
 
 if (( LAUNCH_PAD == 1 )); then
-  # 本体ウィンドウが先に出るよう少し待つ
-  sleep 2
+  sleep 3
   build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}"
   PAD_ARGS=("${CHROME_ARGS[@]}")
-  echo "[tcr-kiosk] pad:  ${PAD_URL} pos=${PAD_POSITION:-?} size=${PAD_SIZE:-?} output=${PAD_OUTPUT:-?}"
-  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
+  echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
+  warp_pointer_to_pos "${PAD_POSITION}"
+  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" "${PAD_URL}" &
   PAD_PID=$!
-  # どちらかが落ちたら終了扱い（autostart の寿命）
-  wait -n "${MAIN_PID}" "${PAD_PID}" || true
+  # どちらか終了で両方止める（片方ゾンビ化を防ぐ）
+  while kill -0 "${MAIN_PID}" 2>/dev/null && kill -0 "${PAD_PID}" 2>/dev/null; do
+    sleep 2
+  done
   kill "${MAIN_PID}" "${PAD_PID}" 2>/dev/null || true
-  wait || true
+  wait "${MAIN_PID}" 2>/dev/null || true
+  wait "${PAD_PID}" 2>/dev/null || true
 else
-  wait "${MAIN_PID}"
+  wait "${MAIN_PID}" 2>/dev/null || true
 fi
+
+echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end ====="
