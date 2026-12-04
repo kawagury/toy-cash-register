@@ -12,8 +12,8 @@
 #   TCR_KIOSK_PAD         auto|1|0（既定 auto=2画面ならパッドもキオスク）
 #   TCR_PAD_OUTPUT        パッドモニタ名（未指定なら本体以外）
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
-#   TCR_KIOSK_OZONE       既定 x11（Wayland でも位置指定を効かせる）
-#   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 3）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。真っ白なら auto のまま再 install）
+#   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 #
 # 前提:
 #   - リポジトリを取得済み
@@ -101,8 +101,8 @@ echo "wrote ${UNIT_OUT}"
   echo "# ToyCashRegister kiosk — install.sh が生成。手編集可。"
   echo "TCR_APP_URL=${APP_URL}"
   echo "TCR_CHROMIUM=${CHROMIUM}"
-  echo "TCR_KIOSK_OZONE=${TCR_KIOSK_OZONE:-x11}"
-  echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-3}"
+  echo "TCR_KIOSK_OZONE=${TCR_KIOSK_OZONE:-auto}"
+  echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-5}"
   echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
   if [[ -n "${TCR_KIOSK_OUTPUT:-}" ]]; then
     echo "TCR_KIOSK_OUTPUT=${TCR_KIOSK_OUTPUT}"
@@ -197,6 +197,12 @@ echo "  TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \\"
 echo "    bash scripts/pi-autostart/install.sh"
 echo "パッドを出さない: TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
 echo "設定は ${ENV_FILE} に保存されます。"
+echo
+echo "画面が真っ白なとき（プロファイル初期化＋本体のみ）:"
+echo "  pkill -f chromium || true"
+echo "  rm -rf ${CONFIG_DIR}/chromium-kiosk ${CONFIG_DIR}/chromium-pad"
+echo "  TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
+echo "  ログ: ${CONFIG_DIR}/kiosk.log"
 
 echo
 echo "解除: bash scripts/pi-autostart/uninstall.sh"

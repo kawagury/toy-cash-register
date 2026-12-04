@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.18**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.19**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -127,7 +127,18 @@ TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 bash scripts/pi-autostart/inst
 # TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 ```
 
-設定は `~/.config/toy-cash-register/kiosk.env` に保存されます。Wayland では位置指定のため `--ozone-platform=x11` を使います。OS 側でレジ用をプライマリにするだけでも本体の誤配置は減ります。
+設定は `~/.config/toy-cash-register/kiosk.env` に保存されます。既定の ozone は `auto`（フラグなし）。位置がずれるときだけ `TCR_KIOSK_OZONE=x11` を試してください。OS 側でレジ用をプライマリにするだけでも本体の誤配置は減ります。
+
+#### 画面が真っ白なとき
+
+```bash
+pkill -f chromium || true
+rm -rf ~/.config/toy-cash-register/chromium-kiosk ~/.config/toy-cash-register/chromium-pad
+cd ~/toy-cash-register
+TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
+# 本体だけ復帰を確認してから、必要なら PAD を有効化して再 install
+# ログ: ~/.config/toy-cash-register/kiosk.log
+```
 
 ## キー／操作コード（スキャナ HID）
 
