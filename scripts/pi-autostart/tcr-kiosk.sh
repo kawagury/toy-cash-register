@@ -8,10 +8,11 @@
 #   TCR_KIOSK_OUTPUT      本体の出力名（例: HDMI-A-1）
 #   TCR_KIOSK_POSITION    本体座標 "X,Y"（OUTPUT より優先）
 #   TCR_KIOSK_SIZE        本体サイズ "WxH"（未指定なら付けない＝真っ白回避）
-#   TCR_KIOSK_PAD         auto|1|0（既定 auto=接続2枚以上ならパッドも起動）
+#   TCR_KIOSK_PAD         1|0|auto（既定 0＝本体のみ。2画面パッドは明示 1 が安全）
 #   TCR_PAD_OUTPUT        パッドの出力名（未設定時は本体以外の先頭）
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
 #   TCR_PAD_SIZE          パッドサイズ "WxH"（未指定なら付けない）
+#   TCR_PAD_DELAY_SEC     本体起動後にパッドを出すまでの秒（既定 10。短いと本体がサブに吸われる）
 #   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto＝フラグなし。真っ白なら auto のまま）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 set -uo pipefail
@@ -41,11 +42,12 @@ POSITION="${TCR_KIOSK_POSITION:-}"
 # サイズは明示指定時のみ（自動フル解像度指定が真っ白の原因になりやすい）
 SIZE="${TCR_KIOSK_SIZE:-}"
 OUTPUT="${TCR_KIOSK_OUTPUT:-}"
-PAD_MODE="${TCR_KIOSK_PAD:-auto}"
+PAD_MODE="${TCR_KIOSK_PAD:-0}"
 PAD_OUTPUT="${TCR_PAD_OUTPUT:-}"
 PAD_POSITION="${TCR_PAD_POSITION:-}"
 PAD_SIZE="${TCR_PAD_SIZE:-}"
 PAD_URL="${TCR_PAD_URL:-}"
+PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-10}"
 # 幾何からサイズを自動で埋めるか（既定 0＝しない）
 AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
 
@@ -264,7 +266,9 @@ build_args() {
     --disable-restore-session-state
     --check-for-update-interval=31536000
     --no-first-run
+    # 自動ログイン＋キオスクで「Unlock keyring」待ちになり白画面／固まりになるのを防ぐ
     --password-store=basic
+    --use-mock-keyring
     --user-data-dir="${profile}"
   )
   if [[ -n "${OZONE}" && "${OZONE}" != "auto" ]]; then
@@ -287,29 +291,57 @@ build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}"
 MAIN_ARGS=("${CHROME_ARGS[@]}")
 
 echo "session DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} ozone=${OZONE}"
-echo "main: ${APP_URL} pos=${POSITION:--} size=${SIZE:--} output=${MAIN_OUTPUT_NAME:--} connected=${CONNECTED_N}"
+echo "main: ${APP_URL} pos=${POSITION:--} size=${SIZE:--} output=${MAIN_OUTPUT_NAME:--} connected=${CONNECTED_N} pad_mode=${PAD_MODE}"
+
+# labwc 等は「ポインタのある出力」にフルスクリーンが付くことが多い。
+# 本体がマップされるまでポインタを本体側に固定し、先にパッド側へ動かすと本体がサブに吸われる。
 warp_pointer_to_pos "${POSITION:-0,0}"
-# --app だけだと環境によって空白窓になることがあるので URL を末尾引数でも渡す
-"${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" "${APP_URL}" &
+"${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" &
 MAIN_PID=$!
 
+# 本体が即死していないか確認
+sleep 2
+if ! kill -0 "${MAIN_PID}" 2>/dev/null; then
+  echo "error: 本体 Chromium が起動直後に終了しました。kiosk.log / プロファイルを確認してください。"
+  echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end (main failed) ====="
+  exit 1
+fi
+
+PAD_PID=""
 if (( LAUNCH_PAD == 1 )); then
-  sleep 3
+  # 本体ウィンドウ生成を待ってからポインタを移す（短いと本体がサブ画面へマップされる）
+  if [[ "${PAD_DELAY_SEC}" =~ ^[0-9]+$ ]] && (( PAD_DELAY_SEC > 0 )); then
+    echo "wait ${PAD_DELAY_SEC}s for main to map before pad..."
+    # 待ちの間も本体側へポインタを押し戻す
+    end=$((SECONDS + PAD_DELAY_SEC))
+    while (( SECONDS < end )); do
+      if ! kill -0 "${MAIN_PID}" 2>/dev/null; then
+        echo "error: 本体 Chromium がパッド起動前に終了しました。"
+        echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end (main died) ====="
+        exit 1
+      fi
+      warp_pointer_to_pos "${POSITION:-0,0}"
+      sleep 1
+    done
+  fi
   build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}"
   PAD_ARGS=("${CHROME_ARGS[@]}")
   echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
   warp_pointer_to_pos "${PAD_POSITION}"
-  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" "${PAD_URL}" &
+  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
   PAD_PID=$!
-  # どちらか終了で両方止める（片方ゾンビ化を防ぐ）
-  while kill -0 "${MAIN_PID}" 2>/dev/null && kill -0 "${PAD_PID}" 2>/dev/null; do
-    sleep 2
-  done
-  kill "${MAIN_PID}" "${PAD_PID}" 2>/dev/null || true
-  wait "${MAIN_PID}" 2>/dev/null || true
+  sleep 2
+  if ! kill -0 "${PAD_PID}" 2>/dev/null; then
+    echo "warn: パッド Chromium が起動に失敗。本体のみ継続します。"
+    PAD_PID=""
+  fi
+fi
+
+# 本体を主寿命にする。パッドだけ落ちても本体は残す。
+wait "${MAIN_PID}" 2>/dev/null || true
+if [[ -n "${PAD_PID}" ]]; then
+  kill "${PAD_PID}" 2>/dev/null || true
   wait "${PAD_PID}" 2>/dev/null || true
-else
-  wait "${MAIN_PID}" 2>/dev/null || true
 fi
 
 echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end ====="

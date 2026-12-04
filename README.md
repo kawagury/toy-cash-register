@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.19**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.20**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -113,32 +113,35 @@ bash scripts/pi-autostart/install.sh
 
 ### 2画面（本体＋操作パッド）
 
-キオスク起動スクリプトは:
-
-1. **本体**をプライマリ（または `TCR_KIOSK_OUTPUT`）へ `--window-position` で全画面キオスク表示
-2. 接続モニタが **2枚以上**なら、もう一方へ **操作パッド（`pad.html`）もキオスク全画面**で自動起動（`TCR_KIOSK_PAD=auto`）
-
-別 Chromium プロファイル同士でもキーが届くよう、local_proxy の `POST/GET /api/pad` で中継します（proxy 常駐が前提）。
+キオスク起動スクリプトは **既定で本体のみ** です（`TCR_KIOSK_PAD=0`）。  
+Wayland/labwc ではフルスクリーンが「ポインタのあるモニタ」に付きやすく、パッドを早く出すと **本体がサブ画面に吸われて白窓だけ残る** ことがあるためです。
 
 ```bash
-# 出力名は install 実行時の一覧、または xrandr で確認
-TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 bash scripts/pi-autostart/install.sh
-# パッドを起動しない
-# TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
+# 本体のみ（推奨）
+bash scripts/pi-autostart/install.sh
+
+# パッドもキオスク（本体マップ待ち 10 秒後に起動）
+TCR_KIOSK_PAD=1 TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \
+  bash scripts/pi-autostart/install.sh
 ```
 
-設定は `~/.config/toy-cash-register/kiosk.env` に保存されます。既定の ozone は `auto`（フラグなし）。位置がずれるときだけ `TCR_KIOSK_OZONE=x11` を試してください。OS 側でレジ用をプライマリにするだけでも本体の誤配置は減ります。
+別 Chromium 同士のキー中継は local_proxy の `POST/GET /api/pad`（proxy 常駐前提）。  
+設定は `~/.config/toy-cash-register/kiosk.env`。ozone 既定は `auto`。
 
-#### 画面が真っ白なとき
+#### サブ画面だけ白い／本体が出ないとき
 
 ```bash
 pkill -f chromium || true
 rm -rf ~/.config/toy-cash-register/chromium-kiosk ~/.config/toy-cash-register/chromium-pad
 cd ~/toy-cash-register
 TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
-# 本体だけ復帰を確認してから、必要なら PAD を有効化して再 install
 # ログ: ~/.config/toy-cash-register/kiosk.log
 ```
+
+#### 「Unlock keyring」が出るとき
+
+自動ログイン環境で Chromium が鍵束の解除を待つと、キオスク裏で止まって **白画面に見える** ことがあります。起動スクリプトは `--password-store=basic --use-mock-keyring` で回避します（再 `install.sh` が必要）。  
+それでも出る場合は、OS の「パスワードと鍵」でログイン鍵束のパスワードを空にする（自動ログインユーザー向け）か、表示された解除ダイアログで一度解除してください。
 
 ## キー／操作コード（スキャナ HID）
 
