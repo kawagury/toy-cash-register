@@ -201,10 +201,11 @@ echo "  TCR_KIOSK_PAD=1 TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \\"
 echo "    bash scripts/pi-autostart/install.sh"
 echo "設定は ${ENV_FILE} に保存されます。"
 echo
-echo "サブ画面だけ白／本体が出ないとき:"
+echo "サブ画面だけ白／本体が出ない／Unlock keyring のとき:"
 echo "  pkill -f chromium || true"
 echo "  rm -rf ${CONFIG_DIR}/chromium-kiosk ${CONFIG_DIR}/chromium-pad"
 echo "  TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
+echo "  （スクリプトは --password-store=basic --use-mock-keyring 付き）"
 echo "  ログ: ${CONFIG_DIR}/kiosk.log"
 
 echo
