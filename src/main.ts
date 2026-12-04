@@ -203,6 +203,11 @@ let checkoutEpoch = 0;
 /** エラー閉じ直後の Esc キーリピートで取消しないための猶予 */
 let ignoreUndoUntil = 0;
 /**
+ * 操作コード確定直後のスキャナサフィックス Enter を無視する。
+ * （START のあとの Enter が次画面の「はい」を押すなど、開始とポイントカードが逆に見えるのを防ぐ）
+ */
+let ignoreScanEnterUntil = 0;
+/**
  * セルフレジ時: 店員が STAFF:ACK / 管理キーのあとだけ
  * 商品取消・カートクリアを許可する
  */
@@ -524,6 +529,8 @@ function activateHighlighted(): boolean {
 }
 
 function handleEnterAction(): void {
+  // 操作コード読取直後のサフィックス Enter は次画面の決定に使わない
+  if (performance.now() < ignoreScanEnterUntil) return;
   if (activateHighlighted()) return;
   if (
     state.screen.id === "idle" ||
@@ -539,6 +546,11 @@ function handleEnterAction(): void {
   ) {
     dispatchCommand("CONFIRM");
   }
+}
+
+/** スキャナ由来の操作コードを処理したあと、続く Enter を短時間無視する */
+function noteCommandConsumedFromScan(): void {
+  ignoreScanEnterUntil = performance.now() + 450;
 }
 
 /** パッド操作後に本体ウィンドウ＋スキャナ入力へフォーカスを戻す */
@@ -603,6 +615,7 @@ function maybeCommitCommandDraft(): boolean {
   if (!buffered || !isCommandPayload(buffered)) return false;
   if (!parseCommand(buffered)) return false;
   clearScanDraft();
+  noteCommandConsumedFromScan();
   onScanLine(buffered);
   return true;
 }
@@ -1614,8 +1627,10 @@ function onScanLine(text: string): void {
 
   if (isCommandPayload(value)) {
     const cmd = parseCommand(value);
-    if (cmd) dispatchCommand(cmd);
-    else {
+    if (cmd) {
+      noteCommandConsumedFromScan();
+      dispatchCommand(cmd);
+    } else {
       state.statusNote = "不明な操作コードです";
       render();
     }
@@ -2659,6 +2674,7 @@ function wireScanInput(): void {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
+      if (performance.now() < ignoreScanEnterUntil) return;
       const v = hiddenInput?.value ?? scanDraft;
       clearScanDraft();
       if (v.trim()) {
