@@ -15,6 +15,7 @@ import {
   isCommandPayload,
   isDigitCommand,
   parseCommand,
+  parseCompleteCommand,
   type AppCommand,
 } from "./lib/commands";
 import { enrichProduct } from "./lib/enrich";
