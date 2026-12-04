@@ -1,6 +1,6 @@
 {
   "name": "toy-cash-register",
-  "version": "0.18.16",
+  "version": "0.18.17",
   "private": true,
   "description": "子供向けおもちゃキャッシュレジスター（本物 JAN 読取対応）",
   "type": "module",
