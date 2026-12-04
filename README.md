@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.22**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.23**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -144,6 +144,17 @@ TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 
 自動ログイン環境で Chromium が鍵束の解除を待つと、キオスク裏で止まって **白画面に見える** ことがあります。起動スクリプトは `--password-store=basic --use-mock-keyring` で回避します（再 `install.sh` が必要）。  
 それでも出る場合は、OS の「パスワードと鍵」でログイン鍵束のパスワードを空にする（自動ログインユーザー向け）か、表示された解除ダイアログで一度解除してください。
+
+#### キオスクの終了／シャットダウン
+
+| やり方 | 操作 |
+| --- | --- |
+| 管理メニュー | 「キオスクを閉じる」「シャットダウン」（`,` で管理へ。localhost proxy 必須） |
+| キーボード | `Alt`+`F4` |
+| ターミナル／SSH | `pkill -f chromium` |
+| 自動起動を止める | `bash scripts/pi-autostart/uninstall.sh` |
+
+シャットダウンが失敗するときは、Pi で `sudo -n systemctl poweroff` が通るよう設定してください（proxy は localhost のみ受付）。無効化: `TCR_ALLOW_SYSTEM_CONTROL=0`。
 
 ## キー／操作コード（スキャナ HID）
 
