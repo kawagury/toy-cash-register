@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.21**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.22**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -113,21 +113,22 @@ bash scripts/pi-autostart/install.sh
 
 ### 2画面（本体＋操作パッド）
 
-未指定時の割当: **面積が大きい画面＝本体（客面）**、**小さい画面＝パッド（サブ）**。  
-OS の primary には依存しません。2枚接続時はパッドも自動起動（`TCR_KIOSK_PAD=auto`、本体マップ後約10秒）。
+未指定時の割当:
+
+1. **Pi 典型**: `HDMI-*`＝本体、`DSI-*`＝パッド（タッチサブ）
+2. それ以外: 面積が大きい方＝本体
+
+2枚時はパッドも自動起動。デュアル時は配置のため `ozone=x11` にし、`xdotool` で本体ウィンドウを HDMI 側へ押し戻します（`sudo apt install -y xdotool wmctrl` 推奨）。
 
 ```bash
-# そのまま（大きい方＝本体 / 小さい方＝パッド）
-bash scripts/pi-autostart/install.sh
+# Pi（HDMI＝本体 / DSI＝パッド）
+TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 bash scripts/pi-autostart/install.sh
 
-# 逆に出るとき（サブに本体が来る）→ 入れ替え
+# 逆なら
 TCR_KIOSK_SWAP=1 bash scripts/pi-autostart/install.sh
-
-# 出力名を明示
-TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=HDMI-A-1 bash scripts/pi-autostart/install.sh
 ```
 
-別 Chromium 同士のキー中継は local_proxy の `/api/pad`（proxy 常駐前提）。設定は `~/.config/toy-cash-register/kiosk.env`。
+別 Chromium 同士のキー中継は local_proxy の `/api/pad`。設定は `~/.config/toy-cash-register/kiosk.env`。
 
 #### サブ画面だけ白い／本体が出ないとき
 

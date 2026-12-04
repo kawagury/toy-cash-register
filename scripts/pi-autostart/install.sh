@@ -105,10 +105,20 @@ echo "wrote ${UNIT_OUT}"
   echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
   echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-10}"
   echo "TCR_KIOSK_SWAP=${TCR_KIOSK_SWAP:-0}"
+  # Pi の DSI+HDMI を検出したら、未指定でも HDMI=本体 / DSI=パッドを書き込む
+  _detect_hdmi=""
+  _detect_dsi=""
+  if command -v xrandr >/dev/null 2>&1; then
+    export DISPLAY="${DISPLAY:-:0}"
+    _detect_hdmi="$(xrandr --query 2>/dev/null | awk '$2=="connected" && $1 ~ /^HDMI/ { print $1; exit }' || true)"
+    _detect_dsi="$(xrandr --query 2>/dev/null | awk '$2=="connected" && $1 ~ /^DSI/ { print $1; exit }' || true)"
+  fi
   if [[ -n "${TCR_KIOSK_OUTPUT:-}" ]]; then
     echo "TCR_KIOSK_OUTPUT=${TCR_KIOSK_OUTPUT}"
+  elif [[ -n "${_detect_hdmi}" && -n "${_detect_dsi}" ]]; then
+    echo "TCR_KIOSK_OUTPUT=${_detect_hdmi}"
   else
-    echo "# TCR_KIOSK_OUTPUT=HDMI-A-2   # 大きい客面（未指定時は面積が大きい方）"
+    echo "# TCR_KIOSK_OUTPUT=HDMI-A-2   # 客面（Pi は HDMI=本体 / DSI=パッドを自動）"
   fi
   if [[ -n "${TCR_KIOSK_POSITION:-}" ]]; then
     echo "TCR_KIOSK_POSITION=${TCR_KIOSK_POSITION}"
@@ -122,8 +132,13 @@ echo "wrote ${UNIT_OUT}"
   fi
   if [[ -n "${TCR_PAD_OUTPUT:-}" ]]; then
     echo "TCR_PAD_OUTPUT=${TCR_PAD_OUTPUT}"
+  elif [[ -n "${_detect_hdmi}" && -n "${_detect_dsi}" ]]; then
+    echo "TCR_PAD_OUTPUT=${_detect_dsi}"
   else
-    echo "# TCR_PAD_OUTPUT=HDMI-A-1   # 小さいサブ（未指定時は面積が小さい方）"
+    echo "# TCR_PAD_OUTPUT=DSI-1   # タッチサブ"
+  fi
+  if [[ -n "${_detect_hdmi}" && -n "${_detect_dsi}" && -z "${TCR_KIOSK_OUTPUT:-}" && -z "${TCR_PAD_OUTPUT:-}" ]]; then
+    echo "# detected Pi layout: main=${_detect_hdmi} pad=${_detect_dsi}" >&2
   fi
   if [[ -n "${TCR_PAD_POSITION:-}" ]]; then
     echo "TCR_PAD_POSITION=${TCR_PAD_POSITION}"
@@ -192,13 +207,13 @@ else
 fi
 
 echo
-echo "2画面（メイン＝本体 / サブ＝パッド）:"
+echo "2画面（Pi: HDMI＝本体 / DSI＝パッド が典型）:"
 echo "  bash scripts/pi-autostart/install.sh"
-echo "いま逆（サブに本体）なら入れ替え:"
-echo "  TCR_KIOSK_SWAP=1 bash scripts/pi-autostart/install.sh"
-echo "出力名を明示する例:"
-echo "  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=HDMI-A-1 \\"
+echo "明示例（Pi: HDMI＝客面 / DSI＝タッチサブ）:"
+echo "  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \\"
 echo "    bash scripts/pi-autostart/install.sh"
+echo "ウィンドウ押し戻し用（推奨）:"
+echo "  sudo apt install -y xdotool wmctrl"
 echo "設定は ${ENV_FILE} に保存されます。"
 echo
 echo "不調時（プロファイル初期化・本体のみ）:"

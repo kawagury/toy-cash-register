@@ -2082,7 +2082,7 @@ function renderSettingsTab(): string {
       <section class="pi-autostart-guide" aria-labelledby="pi-autostart-title">
         <h4 id="pi-autostart-title">Raspberry Pi 自動起動（ページ＋proxy）</h4>
         <p class="lead muted">ブラウザだけでは systemd／キオスク自動起動を設定できません。下をコピーして <strong>Pi のターミナルで1回</strong>実行してください（再起動後に proxy と Chromium キオスクが立ち上がります）。</p>
-        <p class="lead muted settings-hint">既定ページ: <code>${escapeHtml(PI_KIOSK_APP_URL)}</code>。Client ID は <code>local_proxy/config.local.json</code> へ。2画面は大きい方＝本体・小さい方＝パッド。逆なら <code>TCR_KIOSK_SWAP=1</code>。明示は <code>TCR_KIOSK_OUTPUT</code> / <code>TCR_PAD_OUTPUT</code>。</p>
+        <p class="lead muted settings-hint">既定ページ: <code>${escapeHtml(PI_KIOSK_APP_URL)}</code>。Client ID は <code>local_proxy/config.local.json</code> へ。Pi 2画面は <code>HDMI=本体</code> / <code>DSI=パッド</code>（例: <code>TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1</code>）。<code>xdotool</code> 推奨。</p>
         <pre class="proxy-code" id="pi-autostart-install-snippet">${escapeHtml(buildPiAutostartInstallCmd())}</pre>
         <div class="admin-actions">
           <button type="button" class="btn primary" id="btn-copy-pi-autostart">自動起動コマンドをコピー</button>
