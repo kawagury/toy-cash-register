@@ -9,9 +9,10 @@
 #   TCR_KIOSK_OUTPUT      本体モニタ名（例: HDMI-A-1）。2画面時に推奨
 #   TCR_KIOSK_POSITION    本体座標 "X,Y"（OUTPUT より優先）
 #   TCR_KIOSK_SIZE        本体サイズ "WxH"
-#   TCR_KIOSK_PAD         auto|1|0（既定 auto=2画面ならパッドもキオスク）
+#   TCR_KIOSK_PAD         1|0|auto（既定 0＝本体のみ。パッド同時起動は TCR_KIOSK_PAD=1）
 #   TCR_PAD_OUTPUT        パッドモニタ名（未指定なら本体以外）
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
+#   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 10）
 #   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。真っ白なら auto のまま再 install）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 #
@@ -103,7 +104,8 @@ echo "wrote ${UNIT_OUT}"
   echo "TCR_CHROMIUM=${CHROMIUM}"
   echo "TCR_KIOSK_OZONE=${TCR_KIOSK_OZONE:-auto}"
   echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-5}"
-  echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
+  echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-0}"
+  echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-10}"
   if [[ -n "${TCR_KIOSK_OUTPUT:-}" ]]; then
     echo "TCR_KIOSK_OUTPUT=${TCR_KIOSK_OUTPUT}"
   else
@@ -161,7 +163,7 @@ echo
 echo "完了。再起動すると:"
 echo "  - local_proxy（systemd --user）"
 echo "  - Chromium キオスク（デスクトップログイン後の autostart）"
-echo "  - 接続が2枚以上なら操作パッドも別モニタでキオスク（TCR_KIOSK_PAD=auto）"
+echo "  - 操作パッド同時キオスクは既定オフ（必要なら TCR_KIOSK_PAD=1）"
 echo "が立ち上がります。"
 echo
 echo "確認: 管理メニューの起動確認、または"
@@ -192,13 +194,14 @@ else
 fi
 
 echo
-echo "2画面の例（本体=HDMI-A-1 / パッド=HDMI-A-2）:"
-echo "  TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \\"
+echo "本体のみ（推奨・既定）:"
+echo "  bash scripts/pi-autostart/install.sh"
+echo "2画面でパッドもキオスクする例:"
+echo "  TCR_KIOSK_PAD=1 TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \\"
 echo "    bash scripts/pi-autostart/install.sh"
-echo "パッドを出さない: TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
 echo "設定は ${ENV_FILE} に保存されます。"
 echo
-echo "画面が真っ白なとき（プロファイル初期化＋本体のみ）:"
+echo "サブ画面だけ白／本体が出ないとき:"
 echo "  pkill -f chromium || true"
 echo "  rm -rf ${CONFIG_DIR}/chromium-kiosk ${CONFIG_DIR}/chromium-pad"
 echo "  TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
