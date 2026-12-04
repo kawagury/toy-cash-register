@@ -1622,8 +1622,9 @@ function confirmCash(): void {
       total,
     };
     showNoticeDialog({
-      title: `${R.azukari()}が足りません`,
-      message: `${R.goukei()} ${formatYen(total)} に対し、${R.azukari()} ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう一度入力してください。`,
+      // ダイアログ本文は escapeHtml するため、ふりがな HTML（R.*）は入れない
+      title: "お預かり金額が不足しています",
+      message: `合計 ${formatYen(total)} に対し、お預かり ${formatYen(Number.isFinite(tenderNum) ? tenderNum : 0)} です。もう一度入力してください。`,
       ms: 2500,
       resume,
       sound: "error",
