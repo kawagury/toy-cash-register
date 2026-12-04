@@ -108,6 +108,32 @@ python3 -m pip install -r local_proxy/requirements.txt
 python3 -m local_proxy`;
 }
 
+/** GitHub Pages のキオスク既定 URL */
+export const PI_KIOSK_APP_URL =
+  "https://kawagury.github.io/toy-cash-register/";
+
+/**
+ * Pi で proxy＋キオスク自動起動を入れるコマンド（コピー用）。
+ * ブラウザ権限では systemd／autostart を触れないため、ターミナルで1回実行する。
+ */
+export function buildPiAutostartInstallCmd(repoDir = "~/toy-cash-register"): string {
+  return `# Raspberry Pi: ページ（Chromium キオスク）＋ local_proxy 自動起動
+# 事前: リポジトリ取得。Yahoo なら local_proxy/config.local.json に Client ID
+# 画面の縦回転は OS のディスプレイ設定で（このスクリプトでは触らない）
+# キオスク URL を変える例: TCR_APP_URL=http://127.0.0.1:5173/toy-cash-register/ bash ...
+cd ${repoDir}
+bash scripts/pi-autostart/install.sh
+# 完了後に再起動すると、proxy とキオスクが立ち上がります`;
+}
+
+/** Pi 自動起動の解除コマンド（コピー用） */
+export function buildPiAutostartUninstallCmd(
+  repoDir = "~/toy-cash-register",
+): string {
+  return `cd ${repoDir}
+bash scripts/pi-autostart/uninstall.sh`;
+}
+
 export interface ProxyHealthResult {
   ok: boolean;
   yahoo?: boolean;
