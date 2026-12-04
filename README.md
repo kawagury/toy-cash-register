@@ -138,6 +138,11 @@ TCR_KIOSK_OZONE=auto TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 # ログ: ~/.config/toy-cash-register/kiosk.log
 ```
 
+#### 「Unlock keyring」が出るとき
+
+自動ログイン環境で Chromium が鍵束の解除を待つと、キオスク裏で止まって **白画面に見える** ことがあります。起動スクリプトは `--password-store=basic --use-mock-keyring` で回避します（再 `install.sh` が必要）。  
+それでも出る場合は、OS の「パスワードと鍵」でログイン鍵束のパスワードを空にする（自動ログインユーザー向け）か、表示された解除ダイアログで一度解除してください。
+
 ## キー／操作コード（スキャナ HID）
 
 | キー | 操作コード（QR／Code128） | 動作 |

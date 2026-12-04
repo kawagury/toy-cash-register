@@ -266,7 +266,9 @@ build_args() {
     --disable-restore-session-state
     --check-for-update-interval=31536000
     --no-first-run
+    # 自動ログイン＋キオスクで「Unlock keyring」待ちになり白画面／固まりになるのを防ぐ
     --password-store=basic
+    --use-mock-keyring
     --user-data-dir="${profile}"
   )
   if [[ -n "${OZONE}" && "${OZONE}" != "auto" ]]; then
