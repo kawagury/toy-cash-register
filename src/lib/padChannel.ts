@@ -54,7 +54,7 @@ export function isPadKey(key: string): key is PadKey {
 
 export function isPadHidKey(key: string): boolean {
   if (key === "Backspace" || key === "Delete") return true;
-  if (key === "," || key === ".") return true;
+  if (key === "," || key === "." || key === ":") return true;
   return key.length === 1 && /^[0-9a-zA-Z]$/.test(key);
 }
 

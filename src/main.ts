@@ -588,11 +588,30 @@ function bumpScanIdleClear(): void {
   }, 12_000);
 }
 
+/** スキャナ／手打ちバッファに未確定文字があるか */
+function hasScanDraft(): boolean {
+  return Boolean(scanDraft || hiddenInput?.value);
+}
+
+/**
+ * 操作コード（TCR:CMD:…）が揃ったら Enter 待ちせず確定する。
+ * （サフィックス Enter 無しスキャナや、A/C がショートカットに食われるのを防ぐ）
+ */
+function maybeCommitCommandDraft(): boolean {
+  const buffered = (hiddenInput?.value || scanDraft).trim();
+  if (!buffered || !isCommandPayload(buffered)) return false;
+  if (!parseCommand(buffered)) return false;
+  clearScanDraft();
+  onScanLine(buffered);
+  return true;
+}
+
 function appendScanBufferChar(ch: string): void {
   if (!hiddenInput) focusScan();
   if (!hiddenInput) return;
   setScanDraft(hiddenInput.value + ch);
   bumpScanIdleClear();
+  maybeCommitCommandDraft();
 }
 
 function scanBufferBackspace(): void {
@@ -657,55 +676,57 @@ function handlePadHid(key: string): void {
     }
   }
 
-  // 本体ショートカット（A/C/M/Q/S/X/H/,）
-  if (upper === "A") {
-    dispatchCommand("CHECKOUT");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "C") {
-    dispatchCommand("CLEAR");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "M") {
-    dispatchCommand("PAY:CASH");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "Q") {
-    dispatchCommand("PAY:QR");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "S") {
-    dispatchCommand("SOUND");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "X") {
-    dispatchCommand("ABORT");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (upper === "H") {
-    dispatchCommand("STAFF:CALL");
-    reclaimFocusFromPad();
-    return;
-  }
-  if (raw === "," || raw === ".") {
-    dispatchCommand("SETTINGS");
-    reclaimFocusFromPad();
-    return;
+  // バッファ空のときだけ 1 キーショートカット（操作コード読取中の A/C 等を誤発火させない）
+  if (!hasScanDraft()) {
+    if (upper === "A") {
+      dispatchCommand("CHECKOUT");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "C") {
+      dispatchCommand("CLEAR");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "M") {
+      dispatchCommand("PAY:CASH");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "Q") {
+      dispatchCommand("PAY:QR");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "S") {
+      dispatchCommand("SOUND");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "X") {
+      dispatchCommand("ABORT");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (upper === "H") {
+      dispatchCommand("STAFF:CALL");
+      reclaimFocusFromPad();
+      return;
+    }
+    if (raw === "," || raw === ".") {
+      dispatchCommand("SETTINGS");
+      reclaimFocusFromPad();
+      return;
+    }
   }
 
-  // 数字／Backspace → スキャナバッファ（JAN 手打ち・スキャナ）
+  // 数字・英字・: → スキャナバッファ（JAN／TCR:CMD:…）
   if (raw === "Backspace") {
     scanBufferBackspace();
     reclaimFocusFromPad();
     return;
   }
-  if (/^\d$/.test(raw)) {
+  if (raw.length === 1 && /^[0-9a-zA-Z:]$/.test(raw)) {
     appendScanBufferChar(raw);
     reclaimFocusFromPad();
     return;
@@ -1672,6 +1693,11 @@ function onKeyDown(e: KeyboardEvent): void {
     }
   }
 
+  // 操作コード／JAN の入力中は 1 キーショートカットを抑止（TCR:CMD:CHECKOUT の A/C など）
+  if (hasScanDraft()) {
+    return;
+  }
+
   if (key === "A") {
     e.preventDefault();
     dispatchCommand("CHECKOUT");
@@ -2593,6 +2619,7 @@ function wireScanInput(): void {
     scanDraft = hiddenInput?.value ?? "";
     updateScanBufferUi();
     bumpScanIdleClear();
+    maybeCommitCommandDraft();
   };
 }
 

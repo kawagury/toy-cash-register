@@ -378,7 +378,7 @@
         /** 本体が受け付けるキーをできるだけそのまま転送 */
         function isForwardableHid(key) {
           if (key === "Backspace" || key === "Delete") return true;
-          if (key === "," || key === ".") return true;
+          if (key === "," || key === "." || key === ":") return true;
           if (key.length === 1 && /^[0-9a-zA-Z]$/.test(key)) return true;
           return false;
         }
