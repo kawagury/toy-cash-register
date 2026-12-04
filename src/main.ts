@@ -136,6 +136,8 @@ type ProxyHealthUi = {
   yahoo: boolean | null;
   /** certifi CA 束を使っているか（未対応プロキシは null） */
   certifi: boolean | null;
+  /** /api/lookup 疎通（未確認は null） */
+  lookup: boolean | null;
   error: string | null;
 };
 
@@ -176,6 +178,7 @@ const state: AppState = {
     checkedUrl: null,
     yahoo: null,
     certifi: null,
+    lookup: null,
     error: null,
   },
 };
@@ -1204,9 +1207,22 @@ function handleProductScan(raw: string): void {
     else render();
   }
 
-  // 裏で enrichment（失敗しても遊び継続）
+  // 裏で enrichment（失敗しても遊び継続）。設定は都度最新を参照
   void enrichProduct(result.normalized, state.settings).then((updated) => {
-    if (!updated) return;
+    if (!updated) {
+      if (
+        state.settings.enrichmentEnabled &&
+        state.settings.apiBaseUrl.trim() &&
+        state.lastProduct?.jan === result.normalized
+      ) {
+        const yahooOff = state.proxyHealth.yahoo === false;
+        state.statusNote = yahooOff
+          ? "商品情報を取得できませんでした（プロキシは接続中・Yahoo Client ID 未設定の可能性）"
+          : "商品情報を取得できませんでした（プロキシ照会または外部DB）";
+        if (state.screen.id !== "error") render();
+      }
+      return;
+    }
     state.cart = updateLineProduct(state.cart, updated);
     if (state.lastProduct?.jan === updated.jan) {
       state.lastProduct = updated;
@@ -1904,7 +1920,9 @@ function renderProxyHealthCard(): string {
     h.status === "checking"
       ? `<span class="proxy-badge checking">確認中</span>`
       : h.status === "ok"
-        ? `<span class="proxy-badge ok">接続成功</span>`
+        ? h.yahoo === false
+          ? `<span class="proxy-badge ok">接続成功（Yahooなし）</span>`
+          : `<span class="proxy-badge ok">接続成功</span>`
         : h.status === "fail"
           ? `<span class="proxy-badge fail">接続失敗</span>`
           : `<span class="proxy-badge idle">未確認</span>`;
@@ -1919,9 +1937,20 @@ function renderProxyHealthCard(): string {
       h.yahoo === true
         ? "利用可（Client ID 認識）"
         : h.yahoo === false
-          ? "未設定（Open Food Facts のみ）"
+          ? "未設定（JAN 照会は OFF／書籍のみになりやすい）"
           : "—";
     yahooLine = `<div>Yahoo (/health): ${yahooLabel}</div>`;
+  }
+
+  let lookupLine = "";
+  if (h.status === "ok" || h.lookup != null) {
+    const lookupLabel =
+      h.lookup === true
+        ? "到達OK（/api/lookup）"
+        : h.lookup === false
+          ? "未到達"
+          : "—";
+    lookupLine = `<div>照会API: ${lookupLabel}</div>`;
   }
 
   let certifiLine = "";
@@ -1954,6 +1983,7 @@ function renderProxyHealthCard(): string {
     <div class="proxy-status-head">${badge}</div>
     ${timeLine}
     ${yahooLine}
+    ${lookupLine}
     ${certifiLine}
     ${urlLine}
     ${errLine}
@@ -2846,7 +2876,7 @@ function applyLocalProxySettings(url: string): void {
   saveSettings(state.settings);
 }
 
-/** リロード時、既に起動中の宅内プロキシへ自動接続を試みる */
+/** リロード時、既に起動中の宅内プロキシへ自動接続を試みる（health＋lookup） */
 async function tryAutoConnectProxy(): Promise<void> {
   const hadUrl = Boolean(state.settings.apiBaseUrl.trim());
   state.proxyHealth = {
@@ -2861,8 +2891,9 @@ async function tryAutoConnectProxy(): Promise<void> {
       status: "fail",
       checkedAt,
       checkedUrl: result.checkedUrl,
-      yahoo: null,
-      certifi: null,
+      yahoo: typeof result.yahoo === "boolean" ? result.yahoo : null,
+      certifi: typeof result.certifi === "boolean" ? result.certifi : null,
+      lookup: result.lookup === false ? false : null,
       error: result.error ?? "接続できませんでした",
     };
     // 起動時の失敗は静かに（管理画面の手動確認用に状態だけ残す）
@@ -2876,11 +2907,16 @@ async function tryAutoConnectProxy(): Promise<void> {
     checkedUrl: result.checkedUrl,
     yahoo: Boolean(result.yahoo),
     certifi,
+    lookup: true,
     error: null,
   };
   if (!hadUrl) {
-    state.statusNote = "宅内プロキシに自動接続しました";
-    if (state.screen.id === "idle") render();
+    state.statusNote = result.yahoo
+      ? "宅内プロキシに自動接続しました"
+      : "宅内プロキシに自動接続（Yahoo Client ID 未設定のため照会は弱いことがあります）";
+  } else if (!result.yahoo) {
+    state.statusNote =
+      "プロキシ接続中（Yahoo Client ID 未設定のため JAN 照会が失敗しやすいです）";
   }
 }
 
@@ -2989,25 +3025,35 @@ function wireProxyGuideUi(): void {
           checkedUrl: result.checkedUrl,
           yahoo: Boolean(result.yahoo),
           certifi,
+          lookup: true,
           error: null,
         };
-        state.proxyGuideMessage =
-          result.yahoo && certifi === false
-            ? "接続OK。Yahoo 利用時は certifi 未導入のため、Win/Pi では pip install -r local_proxy/requirements.txt 後に再起動を推奨します。"
-            : "宅内API URL を保存し、外部DB補助を ON にしました。";
-        state.statusNote = "プロキシに接続しました";
+        if (!result.yahoo) {
+          state.proxyGuideMessage =
+            "接続OK（/health と /api/lookup）。ただし Yahoo Client ID 未設定のため、一般 JAN の照会は失敗しやすいです。起動コマンドに Client ID を入れてプロキシを再起動してください。";
+          state.statusNote = "プロキシ接続（Yahoo 未設定）";
+        } else if (certifi === false) {
+          state.proxyGuideMessage =
+            "接続OK。Yahoo 利用時は certifi 未導入のため、Win/Pi では pip install -r local_proxy/requirements.txt 後に再起動を推奨します。";
+          state.statusNote = "プロキシに接続しました";
+        } else {
+          state.proxyGuideMessage =
+            "宅内API URL を保存し、外部DB補助を ON にしました（health＋lookup 確認済み）。";
+          state.statusNote = "プロキシに接続しました";
+        }
         withSound(playSuccess);
       } else {
         state.proxyHealth = {
           status: "fail",
           checkedAt,
           checkedUrl: result.checkedUrl,
-          yahoo: null,
-          certifi: null,
+          yahoo: typeof result.yahoo === "boolean" ? result.yahoo : null,
+          certifi: typeof result.certifi === "boolean" ? result.certifi : null,
+          lookup: result.lookup === false ? false : null,
           error: result.error ?? "接続できませんでした",
         };
         state.proxyGuideMessage =
-          "ターミナルで起動コマンド（pip install 含む）を実行してから再試行してください。";
+          "ターミナルで起動コマンド（pip install 含む）を実行してから再試行してください。health だけ成功して lookup が失敗する場合は URL 末尾やプロキシ再起動を確認してください。";
         withSound(playError);
       }
       render();
@@ -3068,9 +3114,9 @@ async function boot(): Promise<void> {
     },
   });
 
+  // 先に疎通してから画面へ（接続表示と照会のレースを防ぐ）
+  await tryAutoConnectProxy();
   render();
-  // プロキシが既に起動していれば URL 保存＋外部DB補助 ON（失敗は黙ってスキップ）
-  void tryAutoConnectProxy();
 }
 
 void boot();

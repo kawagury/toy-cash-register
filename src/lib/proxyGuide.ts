@@ -113,18 +113,49 @@ export interface ProxyHealthResult {
   yahoo?: boolean;
   /** プロキシが certifi の CA 束を使っているか（古いプロキシは undefined） */
   certifi?: boolean;
+  /** /api/lookup まで疎通できたか（未実施は undefined） */
+  lookup?: boolean;
   checkedUrl: string;
   error?: string;
 }
 
-/** 設定URL（空なら既定 127.0.0.1:8787）へ GET /health */
+/** 末尾スラッシュ付きのプロキシベース URL */
+export function normalizeProxyBaseUrl(apiBaseUrl: string): string {
+  return (apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL).replace(/\/?$/, "/");
+}
+
+/**
+ * GET /api/lookup の疎通確認。
+ * 商品ヒット有無は問わず、200 / 404 ならエンドポイント到達とみなす。
+ */
+export async function checkProxyLookup(
+  apiBaseUrl: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const base = normalizeProxyBaseUrl(apiBaseUrl);
+  try {
+    // `/api/lookup` 絶対パスにしない（ベースにパスがあるとき health とズレる）
+    const url = new URL("api/lookup", base);
+    url.searchParams.set("jan", "4901234567894");
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 200 || res.status === 404) {
+      return { ok: true };
+    }
+    return { ok: false, error: `lookup HTTP ${res.status}` };
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "lookup に接続できませんでした";
+    return { ok: false, error: message };
+  }
+}
+
+/** 設定URL（空なら既定 127.0.0.1:8787）へ GET /health → 続けて lookup 疎通 */
 export async function checkProxyHealth(
   apiBaseUrl: string,
 ): Promise<ProxyHealthResult> {
-  const base = (apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL).replace(
-    /\/?$/,
-    "/",
-  );
+  const base = normalizeProxyBaseUrl(apiBaseUrl);
   const checkedUrl = base;
   try {
     const url = new URL("health", base);
@@ -147,10 +178,24 @@ export async function checkProxyHealth(
     if (!data.ok) {
       return { ok: false, checkedUrl, error: "応答が ok ではありません" };
     }
+
+    const lookup = await checkProxyLookup(base);
+    if (!lookup.ok) {
+      return {
+        ok: false,
+        yahoo: Boolean(data.yahoo),
+        certifi: typeof data.certifi === "boolean" ? data.certifi : undefined,
+        lookup: false,
+        checkedUrl,
+        error: lookup.error ?? " /api/lookup に到達できません",
+      };
+    }
+
     return {
       ok: true,
       yahoo: Boolean(data.yahoo),
       certifi: typeof data.certifi === "boolean" ? data.certifi : undefined,
+      lookup: true,
       checkedUrl,
     };
   } catch (err) {

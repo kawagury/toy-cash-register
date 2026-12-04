@@ -78,7 +78,9 @@ async function fetchViaProxy(
   jan: string,
 ): Promise<EnrichResult | null> {
   try {
-    const url = new URL("/api/lookup", base.endsWith("/") ? base : `${base}/`);
+    // health と同じく相対パス（先頭 / だとベースのパス部分が落ちる）
+    const root = base.endsWith("/") ? base : `${base}/`;
+    const url = new URL("api/lookup", root);
     url.searchParams.set("jan", jan);
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
