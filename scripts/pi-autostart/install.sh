@@ -4,6 +4,17 @@
 # 使い方（リポジトリルート、またはこのスクリプトを直接）:
 #   bash scripts/pi-autostart/install.sh
 #
+# 任意の環境変数:
+#   TCR_APP_URL           キオスクで開く URL
+#   TCR_KIOSK_OUTPUT      本体モニタ名（例: HDMI-A-1）。2画面時に推奨
+#   TCR_KIOSK_POSITION    本体座標 "X,Y"（OUTPUT より優先）
+#   TCR_KIOSK_SIZE        本体サイズ "WxH"
+#   TCR_KIOSK_PAD         auto|1|0（既定 auto=2画面ならパッドもキオスク）
+#   TCR_PAD_OUTPUT        パッドモニタ名（未指定なら本体以外）
+#   TCR_PAD_POSITION      パッド座標 "X,Y"
+#   TCR_KIOSK_OZONE       既定 x11（Wayland でも位置指定を効かせる）
+#   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 3）
+#
 # 前提:
 #   - リポジトリを取得済み
 #   - 任意: local_proxy/config.local.json に Yahoo Client ID
@@ -18,6 +29,9 @@ UNIT_NAME="tcr-local-proxy.service"
 DESKTOP_NAME="tcr-kiosk.desktop"
 USER_SYSTEMD_DIR="${HOME}/.config/systemd/user"
 AUTOSTART_DIR="${HOME}/.config/autostart"
+CONFIG_DIR="${HOME}/.config/toy-cash-register"
+ENV_FILE="${CONFIG_DIR}/kiosk.env"
+KIOSK_SCRIPT="${SCRIPT_DIR}/tcr-kiosk.sh"
 VENV_DIR="${REPO_ROOT}/.venv-proxy"
 VENV_PYTHON="${VENV_DIR}/bin/python"
 
@@ -30,6 +44,12 @@ if [[ ! -f "${REPO_ROOT}/local_proxy/__main__.py" ]]; then
   echo "error: local_proxy が見つかりません。リポジトリを clone / ZIP 展開してから実行してください。" >&2
   exit 1
 fi
+
+if [[ ! -f "${KIOSK_SCRIPT}" ]]; then
+  echo "error: ${KIOSK_SCRIPT} が見つかりません。" >&2
+  exit 1
+fi
+chmod +x "${KIOSK_SCRIPT}"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "error: python3 がありません。sudo apt install -y python3 python3-venv python3-pip" >&2
@@ -67,7 +87,7 @@ if [[ -z "${CHROMIUM}" ]]; then
   CHROMIUM="chromium"
 fi
 
-mkdir -p "${USER_SYSTEMD_DIR}" "${AUTOSTART_DIR}"
+mkdir -p "${USER_SYSTEMD_DIR}" "${AUTOSTART_DIR}" "${CONFIG_DIR}"
 
 UNIT_OUT="${USER_SYSTEMD_DIR}/${UNIT_NAME}"
 sed \
@@ -76,10 +96,50 @@ sed \
   "${SCRIPT_DIR}/tcr-local-proxy.service.in" >"${UNIT_OUT}"
 echo "wrote ${UNIT_OUT}"
 
+# キオスク表示先設定（再 install で上書き）
+{
+  echo "# ToyCashRegister kiosk — install.sh が生成。手編集可。"
+  echo "TCR_APP_URL=${APP_URL}"
+  echo "TCR_CHROMIUM=${CHROMIUM}"
+  echo "TCR_KIOSK_OZONE=${TCR_KIOSK_OZONE:-x11}"
+  echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-3}"
+  echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
+  if [[ -n "${TCR_KIOSK_OUTPUT:-}" ]]; then
+    echo "TCR_KIOSK_OUTPUT=${TCR_KIOSK_OUTPUT}"
+  else
+    echo "# TCR_KIOSK_OUTPUT=HDMI-A-1"
+  fi
+  if [[ -n "${TCR_KIOSK_POSITION:-}" ]]; then
+    echo "TCR_KIOSK_POSITION=${TCR_KIOSK_POSITION}"
+  else
+    echo "# TCR_KIOSK_POSITION=0,0"
+  fi
+  if [[ -n "${TCR_KIOSK_SIZE:-}" ]]; then
+    echo "TCR_KIOSK_SIZE=${TCR_KIOSK_SIZE}"
+  else
+    echo "# TCR_KIOSK_SIZE=1080x1920"
+  fi
+  if [[ -n "${TCR_PAD_OUTPUT:-}" ]]; then
+    echo "TCR_PAD_OUTPUT=${TCR_PAD_OUTPUT}"
+  else
+    echo "# TCR_PAD_OUTPUT=HDMI-A-2"
+  fi
+  if [[ -n "${TCR_PAD_POSITION:-}" ]]; then
+    echo "TCR_PAD_POSITION=${TCR_PAD_POSITION}"
+  else
+    echo "# TCR_PAD_POSITION=1080,0"
+  fi
+  if [[ -n "${TCR_PAD_SIZE:-}" ]]; then
+    echo "TCR_PAD_SIZE=${TCR_PAD_SIZE}"
+  else
+    echo "# TCR_PAD_SIZE=800x480"
+  fi
+} >"${ENV_FILE}"
+echo "wrote ${ENV_FILE}"
+
 DESKTOP_OUT="${AUTOSTART_DIR}/${DESKTOP_NAME}"
 sed \
-  -e "s|__CHROMIUM__|${CHROMIUM}|g" \
-  -e "s|__APP_URL__|${APP_URL}|g" \
+  -e "s|__KIOSK_SCRIPT__|${KIOSK_SCRIPT}|g" \
   "${SCRIPT_DIR}/tcr-kiosk.desktop.in" >"${DESKTOP_OUT}"
 chmod +x "${DESKTOP_OUT}"
 echo "wrote ${DESKTOP_OUT}"
@@ -101,9 +161,42 @@ echo
 echo "完了。再起動すると:"
 echo "  - local_proxy（systemd --user）"
 echo "  - Chromium キオスク（デスクトップログイン後の autostart）"
+echo "  - 接続が2枚以上なら操作パッドも別モニタでキオスク（TCR_KIOSK_PAD=auto）"
 echo "が立ち上がります。"
 echo
 echo "確認: 管理メニューの起動確認、または"
 echo "  curl -s http://127.0.0.1:8787/health"
+echo
+
+# 接続モニタの案内（2画面対策）
+export DISPLAY="${DISPLAY:-:0}"
+if command -v xrandr >/dev/null 2>&1; then
+  echo "接続中の画面（xrandr）:"
+  if xrandr --query 2>/dev/null | awk '
+    $2 == "connected" {
+      primary = (/ primary /) ? " [primary]" : ""
+      geom = ""
+      for (i = 3; i <= NF; i++) {
+        if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+/) { geom = $i; break }
+      }
+      printf "  %s%s %s\n", $1, primary, geom
+      n++
+    }
+    END { if (!n) print "  （取得できませんでした。デスクトップログイン後に再実行）" }
+  '; then
+    :
+  fi
+else
+  echo "ヒント: xrandr が無い／Wayland のみの場合は、OS の画面設定で"
+  echo "  レジ用モニタを「プライマリ」にしてください。未指定時は primary を使います。"
+fi
+
+echo
+echo "2画面の例（本体=HDMI-A-1 / パッド=HDMI-A-2）:"
+echo "  TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 \\"
+echo "    bash scripts/pi-autostart/install.sh"
+echo "パッドを出さない: TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
+echo "設定は ${ENV_FILE} に保存されます。"
+
 echo
 echo "解除: bash scripts/pi-autostart/uninstall.sh"

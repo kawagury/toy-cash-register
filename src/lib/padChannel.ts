@@ -1,4 +1,6 @@
-/** Pi 横の小型液晶パッド ↔ 本体の連携（BroadcastChannel + フォールバック） */
+/** Pi 横の小型液晶パッド ↔ 本体の連携（BroadcastChannel + storage + proxy バス） */
+
+import { DEFAULT_LOCAL_PROXY_URL } from "./proxyGuide";
 
 export const PAD_CHANNEL_NAME = "toy-cash-register-pad";
 export const PAD_STORAGE_KEY = "tcr.pad.broadcast.v1";
@@ -65,7 +67,7 @@ export function padHref(): string {
 
 function parsePadMessage(raw: unknown): PadMessage | null {
   if (!raw || typeof raw !== "object") return null;
-  const m = raw as Partial<PadMessage>;
+  const m = raw as Partial<PadMessage> & { _seq?: unknown };
   if (m.v !== 1 || typeof m.type !== "string") return null;
   if (m.type === "pad-focus-main") {
     return { v: 1, type: "pad-focus-main", t: Number(m.t) || Date.now() };
@@ -93,17 +95,46 @@ function parsePadMessage(raw: unknown): PadMessage | null {
   return null;
 }
 
+function normalizeProxyBase(url: string): string {
+  const trimmed = url.trim() || DEFAULT_LOCAL_PROXY_URL;
+  return trimmed.replace(/\/?$/, "/");
+}
+
+/** 別 Chromium キオスク向け: local_proxy のパッドバスへ投稿 */
+export async function publishPadViaProxy(
+  msg: PadMessage,
+  proxyBaseUrl = DEFAULT_LOCAL_PROXY_URL,
+): Promise<boolean> {
+  try {
+    const base = normalizeProxyBase(proxyBaseUrl);
+    const res = await fetch(new URL("api/pad", base), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export type PadSubscriptionHandlers = {
   onKey: (key: PadKey) => void;
   /** パッドが本体へフォーカス返却を求めたとき */
   onFocusMain?: () => void;
   /** パッド側で受けた数字／Backspace */
   onHid?: (key: string) => void;
+  /**
+   * 別キオスク連携用 local_proxy ベース URL。
+   * 空／未指定なら既定 127.0.0.1:8787（失敗しても BroadcastChannel は動く）。
+   */
+  proxyBaseUrl?: string;
 };
 
 /**
  * 本体側: パッドからのキー／HID／フォーカス返却要求を受け取る。
- * BroadcastChannel 優先。未対応／失敗時は localStorage イベントへフォールバック。
+ * BroadcastChannel 優先。未対応／失敗時は localStorage。
+ * 別 Chromium プロファイル時は local_proxy の /api/pad 長ポーリング。
  */
 export function subscribePadKeys(
   onKeyOrHandlers: ((key: PadKey) => void) | PadSubscriptionHandlers,
@@ -113,11 +144,14 @@ export function subscribePadKeys(
       ? { onKey: onKeyOrHandlers }
       : onKeyOrHandlers;
 
-  /** BroadcastChannel と postMessage / storage の二重配信を抑止 */
+  /** BroadcastChannel と postMessage / storage / proxy の二重配信を抑止 */
   let lastKeyT = 0;
   let lastFocusT = 0;
   let lastHidT = 0;
   let channel: BroadcastChannel | null = null;
+  let stopped = false;
+  let padSince = 0;
+  let pollTimer: number | null = null;
 
   const deliver = (msg: PadMessage) => {
     if (msg.type === "pad-focus-main") {
@@ -165,7 +199,42 @@ export function subscribePadKeys(
   };
   window.addEventListener("message", onMessage);
 
+  const proxyBase = normalizeProxyBase(
+    handlers.proxyBaseUrl?.trim() || DEFAULT_LOCAL_PROXY_URL,
+  );
+
+  const pollProxy = async () => {
+    if (stopped) return;
+    try {
+      const url = new URL("api/pad", proxyBase);
+      url.searchParams.set("since", String(padSince));
+      url.searchParams.set("timeout", "20");
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          since?: number;
+          messages?: unknown[];
+        };
+        if (typeof data.since === "number") padSince = data.since;
+        for (const raw of data.messages ?? []) {
+          const msg = parsePadMessage(raw);
+          if (msg) deliver(msg);
+        }
+      }
+    } catch {
+      /* proxy 未起動時は黙って再試行 */
+    }
+    if (!stopped) {
+      pollTimer = window.setTimeout(() => {
+        void pollProxy();
+      }, 400);
+    }
+  };
+  void pollProxy();
+
   return () => {
+    stopped = true;
+    if (pollTimer != null) window.clearTimeout(pollTimer);
     channel?.close();
     window.removeEventListener("storage", onStorage);
     window.removeEventListener("message", onMessage);
