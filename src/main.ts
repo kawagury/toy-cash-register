@@ -1083,11 +1083,16 @@ function leaveAdmin(): void {
 function handleProductScan(raw: string): void {
   const result = normalizeAndValidate(raw);
   if (!result.ok) {
+    const received = raw.replace(/[-\s]/g, "");
+    const receivedHint =
+      received && /^\d+$/.test(received)
+        ? `（受信 ${received.length}桁: ${received}）`
+        : "";
     const message =
       result.reason === "bad_check_digit"
-        ? "このバーコードは読み取れませんでした（チェックディジット不一致）"
+        ? `このバーコードは読み取れませんでした（チェックディジット不一致）${receivedHint}`
         : result.reason === "bad_length"
-          ? "このバーコードは読み取れませんでした（桁数が違います）"
+          ? `このバーコードは読み取れませんでした（桁数が違います）${receivedHint}`
           : "このバーコードは読み取れませんでした";
     withSound(playError);
     // エラー専用オーバーレイがあるので bumpFlash は使わない
