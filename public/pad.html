@@ -251,8 +251,18 @@
       (function () {
         var CHANNEL = "toy-cash-register-pad";
         var STORAGE_KEY = "tcr.pad.broadcast.v1";
+        var DEFAULT_PROXY = "http://127.0.0.1:8787/";
         var statusEl = document.getElementById("status");
         var channel = null;
+        var proxyBase = DEFAULT_PROXY;
+        try {
+          var q = new URLSearchParams(window.location.search);
+          var proxyParam = q.get("proxy");
+          if (proxyParam) proxyBase = proxyParam;
+        } catch (e) {
+          /* ignore */
+        }
+        if (proxyBase.slice(-1) !== "/") proxyBase += "/";
 
         function setStatus(text, kind) {
           statusEl.textContent = text;
@@ -264,13 +274,13 @@
           setStatus("BroadcastChannel で本体と連携中", "ok");
         } catch (e) {
           channel = null;
-          setStatus("フォールバック連携（storage / opener）", "warn");
+          setStatus("フォールバック連携（proxy / storage / opener）", "warn");
         }
 
         if (window.opener && !window.opener.closed) {
           if (!channel) setStatus("opener.postMessage で本体と連携中", "ok");
         } else if (!channel) {
-          setStatus("本体と同じオリジンから「パッドを開く」で起動してください", "warn");
+          setStatus("local_proxy（/api/pad）経由で本体と連携します", "warn");
         }
 
         function sendMsg(msg) {
@@ -283,20 +293,34 @@
               sent = false;
             }
           }
-          if (!sent) {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(msg));
+            sent = true;
+          } catch (e) {
+            /* ignore */
+          }
+          if (window.opener && !window.opener.closed) {
             try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(msg));
+              window.opener.postMessage(msg, window.location.origin);
               sent = true;
             } catch (e) {
               /* ignore */
             }
-            if (window.opener && !window.opener.closed) {
-              try {
-                window.opener.postMessage(msg, window.location.origin);
-              } catch (e) {
-                /* ignore */
-              }
-            }
+          }
+          // 別 Chromium キオスク（2画面）向け: local_proxy バスへも投げる
+          try {
+            fetch(proxyBase + "api/pad", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(msg),
+            }).catch(function () {
+              /* proxy 未起動時は無視 */
+            });
+          } catch (e) {
+            /* ignore */
+          }
+          if (!sent) {
+            setStatus("本体へ未到達（proxy 起動と本体キオスクを確認）", "warn");
           }
         }
 
@@ -331,13 +355,7 @@
               /* ignore */
             }
           }
-          if (channel) {
-            try {
-              channel.postMessage({ v: 1, type: "pad-focus-main", t: Date.now() });
-            } catch (e) {
-              /* ignore */
-            }
-          }
+          sendMsg({ v: 1, type: "pad-focus-main", t: Date.now() });
         }
 
         function pressVisual(btn) {
