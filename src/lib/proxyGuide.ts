@@ -120,12 +120,11 @@ export function buildPiAutostartInstallCmd(repoDir = "~/toy-cash-register"): str
   return `# Raspberry Pi: ページ（Chromium キオスク）＋ local_proxy 自動起動
 # 事前: リポジトリ取得。Yahoo なら local_proxy/config.local.json に Client ID
 # 画面の縦回転は OS のディスプレイ設定で（このスクリプトでは触らない）
-# 既定は本体のみ。パッドもキオスクする例:
-#   TCR_KIOSK_PAD=1 TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 bash ...
-# キオスク URL を変える例: TCR_APP_URL=http://127.0.0.1:5173/toy-cash-register/ bash ...
+# 2画面: 大きい方＝本体、小さい方＝パッド。逆なら TCR_KIOSK_SWAP=1 bash ...
+# 明示例: TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=HDMI-A-1 bash ...
 cd ${repoDir}
 bash scripts/pi-autostart/install.sh
-# 完了後に再起動 → proxy ＋ 本体キオスク`;
+# 完了後に再起動 → proxy ＋ 本体（＋2枚目ならパッド）キオスク`;
 }
 
 /** Pi 自動起動の解除コマンド（コピー用） */

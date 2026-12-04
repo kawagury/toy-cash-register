@@ -5,15 +5,16 @@
 #   TCR_APP_URL           本体 URL（未設定時は Pages 既定）
 #   TCR_PAD_URL           パッド URL（未設定時は APP_URL + pad.html）
 #   TCR_CHROMIUM          chromium 実行ファイル
-#   TCR_KIOSK_OUTPUT      本体の出力名（例: HDMI-A-1）
+#   TCR_KIOSK_OUTPUT      本体（メイン／客面）の出力名（例: HDMI-A-2）
 #   TCR_KIOSK_POSITION    本体座標 "X,Y"（OUTPUT より優先）
 #   TCR_KIOSK_SIZE        本体サイズ "WxH"（未指定なら付けない＝真っ白回避）
-#   TCR_KIOSK_PAD         1|0|auto（既定 0＝本体のみ。2画面パッドは明示 1 が安全）
-#   TCR_PAD_OUTPUT        パッドの出力名（未設定時は本体以外の先頭）
+#   TCR_KIOSK_PAD         1|0|auto（既定 auto＝2枚ならパッドも起動）
+#   TCR_PAD_OUTPUT        パッド（サブ）の出力名
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
 #   TCR_PAD_SIZE          パッドサイズ "WxH"（未指定なら付けない）
-#   TCR_PAD_DELAY_SEC     本体起動後にパッドを出すまでの秒（既定 10。短いと本体がサブに吸われる）
-#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto＝フラグなし。真っ白なら auto のまま）
+#   TCR_PAD_DELAY_SEC     本体起動後にパッドを出すまでの秒（既定 10）
+#   TCR_KIOSK_SWAP        1 なら本体／パッドの自動割当を入れ替え（サブに本体が出るとき）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 set -uo pipefail
 
@@ -42,12 +43,13 @@ POSITION="${TCR_KIOSK_POSITION:-}"
 # サイズは明示指定時のみ（自動フル解像度指定が真っ白の原因になりやすい）
 SIZE="${TCR_KIOSK_SIZE:-}"
 OUTPUT="${TCR_KIOSK_OUTPUT:-}"
-PAD_MODE="${TCR_KIOSK_PAD:-0}"
+PAD_MODE="${TCR_KIOSK_PAD:-auto}"
 PAD_OUTPUT="${TCR_PAD_OUTPUT:-}"
 PAD_POSITION="${TCR_PAD_POSITION:-}"
 PAD_SIZE="${TCR_PAD_SIZE:-}"
 PAD_URL="${TCR_PAD_URL:-}"
 PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-10}"
+SWAP_OUTPUTS="${TCR_KIOSK_SWAP:-0}"
 # 幾何からサイズを自動で埋めるか（既定 0＝しない）
 AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
 
@@ -162,6 +164,56 @@ resolve_other_output() {
   '
 }
 
+# 接続出力を面積つきで列挙: NAME AREA W H X Y（面積降順）
+list_outputs_by_area() {
+  local lines
+  lines="$(xrandr_query)"
+  [[ -z "${lines}" ]] && return 0
+  printf '%s\n' "${lines}" | awk '
+    $2 == "connected" {
+      for (i = 3; i <= NF; i++) {
+        if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+/) {
+          split($i, a, /[x+]/)
+          area = a[1] * a[2]
+          printf "%s %d %s %s %s %s\n", $1, area, a[1], a[2], a[3], a[4]
+          break
+        }
+      }
+    }
+  ' | sort -k2,2nr
+}
+
+# 未指定時: 大きい画面＝本体（客面）、小さい画面＝パッド。
+# TCR_KIOSK_SWAP=1 で入れ替え（いまサブに本体が出ているとき用）。
+auto_assign_outputs() {
+  local rows largest smallest
+  rows="$(list_outputs_by_area)"
+  [[ -z "${rows}" ]] && return 0
+  largest="$(printf '%s\n' "${rows}" | awk 'NR==1{print $1; exit}')"
+  smallest="$(printf '%s\n' "${rows}" | awk 'END{print $1}')"
+  if [[ -z "${largest}" ]]; then
+    return 0
+  fi
+  # 1枚だけなら本体のみ
+  if [[ "${largest}" == "${smallest}" || -z "${smallest}" ]]; then
+    if [[ -z "${OUTPUT}" ]]; then
+      OUTPUT="${largest}"
+    fi
+    return 0
+  fi
+  case "${SWAP_OUTPUTS}" in
+    1|yes|true|on)
+      if [[ -z "${OUTPUT}" ]]; then OUTPUT="${smallest}"; fi
+      if [[ -z "${PAD_OUTPUT}" ]]; then PAD_OUTPUT="${largest}"; fi
+      ;;
+    *)
+      if [[ -z "${OUTPUT}" ]]; then OUTPUT="${largest}"; fi
+      if [[ -z "${PAD_OUTPUT}" ]]; then PAD_OUTPUT="${smallest}"; fi
+      ;;
+  esac
+  echo "auto-assign: main=${OUTPUT} pad=${PAD_OUTPUT} swap=${SWAP_OUTPUTS} (larger display → main unless SWAP)"
+}
+
 apply_geom_to_vars() {
   local geom="$1"
   local prefix="$2"
@@ -223,11 +275,36 @@ warp_pointer_to_pos() {
   fi
 }
 
+CONNECTED_N="$(count_connected)"
+USER_MAIN_OUTPUT="${TCR_KIOSK_OUTPUT:-}"
+USER_PAD_OUTPUT="${TCR_PAD_OUTPUT:-}"
+
+# 出力名が未指定なら面積で割当（primary 依存をやめる＝サブが primary でも客面を本体に）
+if [[ -z "${OUTPUT}" || -z "${PAD_OUTPUT}" ]]; then
+  auto_assign_outputs
+fi
+# 両方とも明示指定＋SWAP → 名前を入れ替え（自動割当側は auto_assign 内で処理済み）
+case "${SWAP_OUTPUTS}" in
+  1|yes|true|on)
+    if [[ -n "${USER_MAIN_OUTPUT}" && -n "${USER_PAD_OUTPUT}" ]]; then
+      OUTPUT="${USER_PAD_OUTPUT}"
+      PAD_OUTPUT="${USER_MAIN_OUTPUT}"
+      echo "swap explicit outputs: main=${OUTPUT} pad=${PAD_OUTPUT}"
+    fi
+    ;;
+esac
+
 MAIN_OUTPUT_NAME="$(resolve_output_name "${OUTPUT}")"
+# 手指定の POSITION が残っていると古い座標のままになるので、未指定時は出力から再計算
+if [[ -z "${TCR_KIOSK_POSITION:-}" ]]; then
+  POSITION=""
+fi
+if [[ -z "${TCR_PAD_POSITION:-}" ]]; then
+  PAD_POSITION=""
+fi
 MAIN_GEOM="$(resolve_geom_for_output "${MAIN_OUTPUT_NAME}")"
 apply_geom_to_vars "${MAIN_GEOM}" main
 
-CONNECTED_N="$(count_connected)"
 LAUNCH_PAD=0
 case "${PAD_MODE}" in
   1|yes|true|on) LAUNCH_PAD=1 ;;
