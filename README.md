@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.23**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.24**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -177,6 +177,7 @@ TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
 | `S` | `TCR:CMD:SOUND` | 効果音 ON/OFF |
 | `,` | `TCR:CMD:SETTINGS` | 管理メニュー（セルフレジでは店員アシスト解除にもなる） |
 | `X` | `TCR:CMD:ABORT` | 中断（確認ダイアログ→はい／いいえ） |
+| （コード） | `TCR:CMD:SHUTDOWN` | シャットダウン（確認ダイアログ→はい／いいえ。localhost proxy 必須） |
 | `H` | `TCR:CMD:STAFF:CALL` | 店員を呼ぶ（セルフレジ時のみ） |
 | （店員） | `TCR:CMD:STAFF:ACK` | 店員呼出の解除（以降、行選択取消・クリア可） |
 | `0`–`9` | `TCR:CMD:DIGIT:0` … `9` | お預かり数字 |

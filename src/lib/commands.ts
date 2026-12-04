@@ -32,6 +32,8 @@ export type AppCommand =
   | "SOUND"
   | "BACKSPACE"
   | "ABORT"
+  /** 電源オフ（確認ダイアログ→localhost proxy） */
+  | "SHUTDOWN"
   | "STAFF:CALL"
   | "STAFF:ACK"
   | `DIGIT:${DigitChar}`;
@@ -53,6 +55,7 @@ const BASE_COMMANDS = [
   "SOUND",
   "BACKSPACE",
   "ABORT",
+  "SHUTDOWN",
   "STAFF:CALL",
   "STAFF:ACK",
 ] as const;
@@ -162,6 +165,12 @@ export const OPERATION_SHEET_LIST: {
   { label: "効果音", cmd: "SOUND", key: "S", group: "action" },
   { label: "管理メニュー", cmd: "SETTINGS", key: ",", group: "action" },
   { label: "中断（確認→待ち受けへ）", cmd: "ABORT", key: "X", group: "action" },
+  {
+    label: "シャットダウン（確認→電源オフ）",
+    cmd: "SHUTDOWN",
+    key: "（コード）",
+    group: "action",
+  },
   { label: "店員を呼ぶ", cmd: "STAFF:CALL", key: "H", group: "action" },
   { label: "店員呼出の解除", cmd: "STAFF:ACK", key: "（管理）", group: "action" },
   { label: "0", cmd: "DIGIT:0", key: "0", group: "digit" },
