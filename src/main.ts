@@ -2082,7 +2082,7 @@ function renderSettingsTab(): string {
       <section class="pi-autostart-guide" aria-labelledby="pi-autostart-title">
         <h4 id="pi-autostart-title">Raspberry Pi 自動起動（ページ＋proxy）</h4>
         <p class="lead muted">ブラウザだけでは systemd／キオスク自動起動を設定できません。下をコピーして <strong>Pi のターミナルで1回</strong>実行してください（再起動後に proxy と Chromium キオスクが立ち上がります）。</p>
-        <p class="lead muted settings-hint">既定ページ: <code>${escapeHtml(PI_KIOSK_APP_URL)}</code>。Client ID は <code>local_proxy/config.local.json</code> へ（スクリプトは秘密を埋め込みません）。画面の縦回転は OS 側で。</p>
+        <p class="lead muted settings-hint">既定ページ: <code>${escapeHtml(PI_KIOSK_APP_URL)}</code>。Client ID は <code>local_proxy/config.local.json</code> へ（スクリプトは秘密を埋め込みません）。画面の縦回転は OS 側で。接続2枚以上なら操作パッドも別モニタでキオスク起動します（<code>TCR_KIOSK_OUTPUT</code> / <code>TCR_PAD_OUTPUT</code> で固定可）。</p>
         <pre class="proxy-code" id="pi-autostart-install-snippet">${escapeHtml(buildPiAutostartInstallCmd())}</pre>
         <div class="admin-actions">
           <button type="button" class="btn primary" id="btn-copy-pi-autostart">自動起動コマンドをコピー</button>
@@ -3142,6 +3142,9 @@ async function boot(): Promise<void> {
     focusScan();
   });
 
+  // 先に疎通してから画面へ（接続表示と照会のレースを防ぐ）
+  await tryAutoConnectProxy();
+
   subscribePadKeys({
     onKey: (key) => {
       handlePadKey(key);
@@ -3152,10 +3155,10 @@ async function boot(): Promise<void> {
     onHid: (key) => {
       handlePadHid(key);
     },
+    // 別モニタのパッドキオスクは BroadcastChannel が届かないため proxy バスも購読
+    proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,
   });
 
-  // 先に疎通してから画面へ（接続表示と照会のレースを防ぐ）
-  await tryAutoConnectProxy();
   render();
 }
 

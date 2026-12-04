@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.17**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.18**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -110,6 +110,24 @@ bash scripts/pi-autostart/install.sh
 5. 管理メニューで起動確認（`/health`＋lookup）
 
 キオスク URL を変える例: `TCR_APP_URL=http://127.0.0.1:4173/toy-cash-register/ bash scripts/pi-autostart/install.sh`
+
+### 2画面（本体＋操作パッド）
+
+キオスク起動スクリプトは:
+
+1. **本体**をプライマリ（または `TCR_KIOSK_OUTPUT`）へ `--window-position` で全画面キオスク表示
+2. 接続モニタが **2枚以上**なら、もう一方へ **操作パッド（`pad.html`）もキオスク全画面**で自動起動（`TCR_KIOSK_PAD=auto`）
+
+別 Chromium プロファイル同士でもキーが届くよう、local_proxy の `POST/GET /api/pad` で中継します（proxy 常駐が前提）。
+
+```bash
+# 出力名は install 実行時の一覧、または xrandr で確認
+TCR_KIOSK_OUTPUT=HDMI-A-1 TCR_PAD_OUTPUT=HDMI-A-2 bash scripts/pi-autostart/install.sh
+# パッドを起動しない
+# TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh
+```
+
+設定は `~/.config/toy-cash-register/kiosk.env` に保存されます。Wayland では位置指定のため `--ozone-platform=x11` を使います。OS 側でレジ用をプライマリにするだけでも本体の誤配置は減ります。
 
 ## キー／操作コード（スキャナ HID）
 
