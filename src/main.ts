@@ -55,6 +55,7 @@ import {
   DEFAULT_LOCAL_PROXY_URL,
   isProxyTargetOs,
   PI_KIOSK_APP_URL,
+  postSystemControl,
   PROXY_SETUP_SNIPPET,
   PROXY_TARGET_OS_OPTIONS,
   proxyTargetOsLabel,
@@ -129,6 +130,8 @@ type Screen =
   /** 店員解除後: カート行から1点取消する選択画面 */
   | { id: "remove-line" }
   | { id: "confirm-abort"; resume: Screen }
+  /** シャットダウン確認（操作コード TCR:CMD:SHUTDOWN） */
+  | { id: "confirm-shutdown"; resume: Screen }
   | { id: "staff-call"; resume: Screen };
 
 /** ローカルプロキシ /health の画面表示用 */
@@ -396,6 +399,7 @@ function screenNavKey(): string {
   if (s.id === "admin") return `admin:${s.tab}`;
   if (s.id === "error") return `error`;
   if (s.id === "confirm-abort") return `confirm-abort`;
+  if (s.id === "confirm-shutdown") return `confirm-shutdown`;
   if (s.id === "staff-call") return `staff-call`;
   if (s.id === "remove-line") return `remove-line`;
   // 空↔商品ありでお会計の enabled が変わるので、初期枠を取り直す
@@ -448,6 +452,11 @@ function preferredForwardNavIndex(targets: HTMLElement[]): number {
   }
   if (id === "confirm-abort") {
     const cancel = find((el) => el.id === "btn-abort-cancel");
+    if (cancel >= 0) return cancel;
+  }
+  if (id === "confirm-shutdown") {
+    // 誤操作防止: 既定は「いいえ」
+    const cancel = find((el) => el.id === "btn-shutdown-cancel");
     if (cancel >= 0) return cancel;
   }
 
@@ -551,6 +560,7 @@ function handleEnterAction(): void {
     state.screen.id === "confirm-clear" ||
     state.screen.id === "remove-line" ||
     state.screen.id === "confirm-abort" ||
+    state.screen.id === "confirm-shutdown" ||
     state.screen.id === "staff-call" ||
     (state.screen.id === "cashless" &&
       state.screen.mode === "mpm" &&
@@ -949,6 +959,54 @@ function cancelAbortConfirm(): void {
   focusScan();
 }
 
+/** シャットダウン確認を出す（操作コード／管理から共通） */
+function requestShutdownConfirm(): void {
+  const screen = state.screen;
+  if (screen.id === "confirm-shutdown") {
+    // 確認中に再度 SHUTDOWN → はい相当
+    void executeShutdownFromUi();
+    return;
+  }
+  if (screen.id === "admin") {
+    if (adminDomTab) adminScrollByTab[adminDomTab] = readAdminScroll();
+  }
+  state.statusNote = "シャットダウンしますか？";
+  setScreen({ id: "confirm-shutdown", resume: screen });
+}
+
+function cancelShutdownConfirm(): void {
+  if (state.screen.id !== "confirm-shutdown") return;
+  const resume = state.screen.resume;
+  state.statusNote =
+    resume.id === "register"
+      ? "商品をスキャンしてください"
+      : resume.id === "idle"
+        ? idleGuideText(state.settings).statusNote
+        : state.statusNote;
+  state.screen = resume;
+  render();
+  focusScan();
+}
+
+async function executeShutdownFromUi(): Promise<void> {
+  const base = state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
+  state.statusNote = "シャットダウンを要求しています…";
+  render();
+  const result = await postSystemControl("shutdown", base);
+  if (!result.ok) {
+    state.statusNote = `シャットダウンできませんでした: ${result.error ?? "不明"}`;
+    if (state.screen.id === "confirm-shutdown") {
+      // 失敗時は確認画面に残す
+      render();
+      return;
+    }
+    render();
+    return;
+  }
+  state.statusNote = "シャットダウンを要求しました…";
+  render();
+}
+
 function callStaff(): void {
   if (!state.settings.selfCheckoutMode) return;
   if (state.screen.id === "staff-call") return;
@@ -960,7 +1018,9 @@ function callStaff(): void {
     errorTimer = null;
   }
   const resume =
-    state.screen.id === "confirm-abort" || state.screen.id === "confirm-clear"
+    state.screen.id === "confirm-abort" ||
+    state.screen.id === "confirm-shutdown" ||
+    state.screen.id === "confirm-clear"
       ? state.screen
       : state.screen;
   state.statusNote = "店員を呼び出しています";
@@ -991,6 +1051,7 @@ function canShowAbortButton(): boolean {
     id !== "staff-call" &&
     id !== "thanks" &&
     id !== "confirm-abort" &&
+    id !== "confirm-shutdown" &&
     id !== "remove-line" &&
     id !== "confirm-clear"
   );
@@ -1318,7 +1379,13 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CHECKOUT": {
-      if (screen.id === "staff-call" || screen.id === "confirm-abort") return;
+      if (
+        screen.id === "staff-call" ||
+        screen.id === "confirm-abort" ||
+        screen.id === "confirm-shutdown"
+      ) {
+        return;
+      }
       if (screen.id === "error") {
         dismissError();
       }
@@ -1341,6 +1408,10 @@ function dispatchCommand(cmd: AppCommand): void {
       }
       if (screen.id === "confirm-abort") {
         cancelAbortConfirm();
+        return;
+      }
+      if (screen.id === "confirm-shutdown") {
+        cancelShutdownConfirm();
         return;
       }
       // エラー表示中の Esc は「戻る」のみ（カート取消しない）
@@ -1411,7 +1482,13 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "CLEAR": {
-      if (screen.id === "staff-call" || screen.id === "confirm-abort") return;
+      if (
+        screen.id === "staff-call" ||
+        screen.id === "confirm-abort" ||
+        screen.id === "confirm-shutdown"
+      ) {
+        return;
+      }
       if (screen.id === "remove-line") return;
       // 全クリアは店員アシスト解除後のみ
       if (!staffAssistUnlocked) {
@@ -1502,6 +1579,8 @@ function dispatchCommand(cmd: AppCommand): void {
         goRegister();
       } else if (screen.id === "confirm-abort") {
         goIdle();
+      } else if (screen.id === "confirm-shutdown") {
+        void executeShutdownFromUi();
       } else if (screen.id === "staff-call") {
         acknowledgeStaffCall();
       }
@@ -1509,6 +1588,10 @@ function dispatchCommand(cmd: AppCommand): void {
     }
     case "ABORT": {
       requestAbort();
+      return;
+    }
+    case "SHUTDOWN": {
+      requestShutdownConfirm();
       return;
     }
     case "STAFF:CALL": {
@@ -2090,6 +2173,16 @@ function renderSettingsTab(): string {
         </div>
         <pre class="proxy-code" id="pi-autostart-uninstall-snippet" hidden>${escapeHtml(buildPiAutostartUninstallCmd())}</pre>
       </section>
+
+      <section class="pi-power-guide" aria-labelledby="pi-power-title">
+        <h4 id="pi-power-title">キオスク終了／シャットダウン</h4>
+        <p class="lead muted">キオスクでは <code>window.close()</code> が効かないため、宅内 proxy（localhost）経由で Chromium を終了／電源オフします。proxy 未起動時は使えません。</p>
+        <p class="lead muted settings-hint">子供操作からも <code>TCR:CMD:SHUTDOWN</code>（印刷シート）で同じ確認へ進めます。失敗時は Pi で <code>sudo -n systemctl poweroff</code> が通るか確認。</p>
+        <div class="admin-actions">
+          <button type="button" class="btn" id="btn-close-kiosk" data-nav="close-kiosk">キオスクを閉じる</button>
+          <button type="button" class="btn danger" id="btn-shutdown" data-nav="shutdown">シャットダウン</button>
+        </div>
+      </section>
     </section>
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
@@ -2537,6 +2630,18 @@ function renderOverlay(): string {
     </div></div>`;
   }
 
+  if (s.id === "confirm-shutdown") {
+    return `<div class="overlay"><div class="panel">
+      <h2>${R.dengen()}を${R.kiru()}か？</h2>
+      <p class="lead">${R.shutdown()}します。もういちど「はい」で${R.kakutei()}。</p>
+      <div class="welcome-actions">
+        <button type="button" class="btn danger" id="btn-shutdown-confirm" data-nav="shutdown-yes">はい</button>
+        <button type="button" class="btn" id="btn-shutdown-cancel" data-nav="shutdown-no">いいえ</button>
+      </div>
+      <p class="lead muted">Enter / ${R.sousa()}コード <code>TCR:CMD:SHUTDOWN</code> ではい · Esc でいいえ</p>
+    </div></div>`;
+  }
+
   if (s.id === "admin") {
     // 初回表示のみ入場アニメ。以降のパッチは is-settled
     return buildAdminOverlayHtml(false);
@@ -2645,6 +2750,7 @@ function render(): void {
   wireCheckoutUi();
   wirePadOpenUi();
   wireAbortConfirmUi();
+  wireShutdownConfirmUi();
   wireRemoveLineUi();
   wireCashlessUi();
   wireAdminUi();
@@ -2672,6 +2778,18 @@ function wireAbortConfirmUi(): void {
   root.querySelector("#btn-abort-cancel")?.addEventListener("click", () => {
     void unlockAudio();
     cancelAbortConfirm();
+  });
+}
+
+function wireShutdownConfirmUi(): void {
+  if (state.screen.id !== "confirm-shutdown") return;
+  root.querySelector("#btn-shutdown-confirm")?.addEventListener("click", () => {
+    void unlockAudio();
+    void executeShutdownFromUi();
+  });
+  root.querySelector("#btn-shutdown-cancel")?.addEventListener("click", () => {
+    void unlockAudio();
+    cancelShutdownConfirm();
   });
 }
 
@@ -3015,6 +3133,38 @@ function wireProxyGuideUi(): void {
       ? `起動コマンドをコピーしました（${osLabel}・Client ID 入り）`
       : `起動コマンドをコピーしました（${osLabel}・Client ID 未入力のため「${YAHOO_CLIENT_ID_PLACEHOLDER}」のまま）`;
     void flashCopy(cmd, msg);
+  });
+
+  root.querySelector("#btn-close-kiosk")?.addEventListener("click", () => {
+    void (async () => {
+      if (
+        !window.confirm(
+          "キオスク（本体・パッドの Chromium）を閉じますか？\n再ログイン／再起動するとまた自動起動します。",
+        )
+      ) {
+        return;
+      }
+      const base = state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
+      const result = await postSystemControl("close-kiosk", base);
+      if (!result.ok) {
+        state.proxyGuideMessage = `キオスクを閉じられませんでした: ${result.error ?? "不明"}（proxy 起動と宅内API URL を確認）`;
+        render();
+        return;
+      }
+      state.proxyGuideMessage = "キオスク終了を要求しました…";
+      render();
+      try {
+        window.close();
+      } catch {
+        /* kiosk では無視 */
+      }
+    })();
+  });
+
+  root.querySelector("#btn-shutdown")?.addEventListener("click", () => {
+    void unlockAudio();
+    // 子供向け操作コードと同じ確認ダイアログへ
+    requestShutdownConfirm();
   });
 
   root.querySelector("#btn-copy-pi-autostart")?.addEventListener("click", () => {
