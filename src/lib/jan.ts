@@ -43,12 +43,64 @@ export function verifyCheckDigit(code: string): boolean {
   return computeCheckDigit(body) === cd;
 }
 
+function kindFor(normalized: string): BarcodeKind {
+  if (normalized.length === 8) return "ean8";
+  if (normalized.length === 12) return "upca";
+  if (isIsbn13Book(normalized)) return "isbn13";
+  return "ean13";
+}
+
+/**
+ * 桁数が揃った数字列を1候補として検証する。
+ * - 11桁: UPC-A の先頭ゼロ落ちとみなして 0 パディング
+ * - 12桁: UPC-A。CD 不一致なら先頭 0 付き EAN-13 を再試行（JAN の先頭ゼロ落ち）
+ * - 13/8桁: そのまま
+ * - 14桁先頭0: GTIN-14 → 13桁
+ */
+function tryValidateCandidate(
+  raw: string,
+  digits: string,
+): ValidBarcode | null {
+  let normalized = digits;
+
+  if (normalized.length === 14 && normalized.startsWith("0")) {
+    normalized = normalized.slice(1);
+  }
+
+  if (normalized.length === 11) {
+    normalized = `0${normalized}`;
+  } else if (
+    normalized.length === 12 ||
+    normalized.length === 13 ||
+    normalized.length === 8
+  ) {
+    // ok
+  } else {
+    return null;
+  }
+
+  if (verifyCheckDigit(normalized)) {
+    return { ok: true, raw, normalized, kind: kindFor(normalized) };
+  }
+
+  // 12桁 UPC として失敗 → 先頭0付き EAN-13（日本の JAN でよくある揺れ）
+  if (normalized.length === 12) {
+    const asEan13 = `0${normalized}`;
+    if (verifyCheckDigit(asEan13)) {
+      return { ok: true, raw, normalized: asEan13, kind: kindFor(asEan13) };
+    }
+  }
+
+  return null;
+}
+
 /**
  * 入力を正規化して検証する。
  * - GTIN-14（先頭0＋EAN-13）は13桁へ揃える
- * - 先頭ゼロの揺れを揃える（UPC-A 12桁はそのまま、EAN-13 は13桁）
+ * - 先頭ゼロの揺れを揃える（UPC-A 12桁／EAN-13）
  * - ISBN-10（末尾 X 可・ハイフン可）は ISBN-13（978…）へ変換
  * - 978/979 の13桁は書籍 ISBN として kind=isbn13
+ * - 手打ち途中の桁がスキャナ読取に連結された場合、末尾 13/12/8 桁を再試行
  * - CD 不一致はエラー
  */
 export function normalizeAndValidate(input: string): BarcodeResult {
@@ -71,40 +123,40 @@ export function normalizeAndValidate(input: string): BarcodeResult {
     return { ok: true, raw, normalized: isbn13, kind: "isbn13" };
   }
 
-  let normalized = cleaned;
-
-  // GTIN-14（先頭0＋EAN-13）→ 13桁へ。Amazon 表記や一部スキャナで来る
-  if (normalized.length === 14 && normalized.startsWith("0")) {
-    normalized = normalized.slice(1);
+  if (!/^\d+$/.test(cleaned)) {
+    return { ok: false, raw, reason: "non_digit" };
   }
 
-  // UPC-A (12) → そのまま。EAN-8 (8) / EAN-13 (13) もそのまま。
-  // 11桁は UPC-A の先頭ゼロ落ちとみなしてゼロパディング。
-  // 12桁で先頭が0のものは EAN-13 候補としても扱い得るが、UPC-A として検証。
-  if (normalized.length === 11) {
-    normalized = `0${normalized}`;
-  } else if (normalized.length === 12) {
-    // UPC-A。必要なら EAN-13 として 0 付きでも再検証可能だが主は UPC-A。
-  } else if (normalized.length === 13 || normalized.length === 8) {
-    // ok
-  } else {
-    return { ok: false, raw, reason: "bad_length" };
+  const direct = tryValidateCandidate(raw, cleaned);
+  if (direct) return direct;
+
+  // スキャナ前に手打ち途中が残っていると「ゴミ＋正規JAN」になりやすい。
+  // 末尾から有効な 13 / 12 / 8 桁を拾う（長い方優先）。
+  if (cleaned.length > 8) {
+    for (const len of [13, 12, 8] as const) {
+      if (cleaned.length <= len) continue;
+      const suffix = cleaned.slice(-len);
+      const hit = tryValidateCandidate(raw, suffix);
+      if (hit) return hit;
+    }
+    // 14桁以上の先頭0付き GTIN 風も末尾14で試す
+    if (cleaned.length > 14) {
+      const gtin = cleaned.slice(-14);
+      const hit = tryValidateCandidate(raw, gtin);
+      if (hit) return hit;
+    }
   }
 
-  if (!verifyCheckDigit(normalized)) {
+  if (
+    cleaned.length === 8 ||
+    cleaned.length === 11 ||
+    cleaned.length === 12 ||
+    cleaned.length === 13 ||
+    (cleaned.length === 14 && cleaned.startsWith("0"))
+  ) {
     return { ok: false, raw, reason: "bad_check_digit" };
   }
-
-  const kind: BarcodeKind =
-    normalized.length === 8
-      ? "ean8"
-      : normalized.length === 12
-        ? "upca"
-        : isIsbn13Book(normalized)
-          ? "isbn13"
-          : "ean13";
-
-  return { ok: true, raw, normalized, kind };
+  return { ok: false, raw, reason: "bad_length" };
 }
 
 /** よくあるテスト用の有効 JAN（開発・デモ） */
