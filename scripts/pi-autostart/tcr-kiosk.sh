@@ -17,7 +17,8 @@
 #   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。白画面時は auto）
 #   TCR_KIOSK_FORCE_X11   1 のときだけデュアルで ozone=x11 強制
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
-#   TCR_KIOSK_SET_PRIMARY 1=本体出力を xrandr --primary する（既定 1。両方サブ対策）
+#   TCR_KIOSK_SET_PRIMARY 1=本体出力を xrandr --primary する（既定 1）
+#   TCR_KIOSK_BLANK_PAD   1=本体起動中だけパッド出力を OFF（既定 1。両方サブの本命対策）
 set -uo pipefail
 
 CONFIG_DIR="${HOME}/.config/toy-cash-register"
@@ -54,8 +55,10 @@ PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-15}"
 SWAP_OUTPUTS="${TCR_KIOSK_SWAP:-0}"
 FORCE_X11="${TCR_KIOSK_FORCE_X11:-0}"
 SET_PRIMARY="${TCR_KIOSK_SET_PRIMARY:-1}"
+BLANK_PAD="${TCR_KIOSK_BLANK_PAD:-1}"
 # 幾何からサイズを自動で埋めるか（既定 0＝しない）
 AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
+PAD_WAS_OFF=0
 
 if [[ -z "${CHROMIUM}" ]]; then
   for c in chromium chromium-browser; do
@@ -292,6 +295,80 @@ set_output_primary() {
   fi
 }
 
+# パッド出力を一時 OFF（本体起動中は HDMI のみにしてマップ先を強制）
+output_off() {
+  local out="$1"
+  [[ -z "${out}" ]] && return 1
+  if command -v wlr-randr >/dev/null 2>&1; then
+    if wlr-randr --output "${out}" --off 2>/dev/null; then
+      echo "wlr-randr off ${out}"
+      return 0
+    fi
+  fi
+  export DISPLAY="${DISPLAY:-:0}"
+  if command -v xrandr >/dev/null 2>&1; then
+    if DISPLAY="${DISPLAY}" xrandr --output "${out}" --off 2>/dev/null; then
+      echo "xrandr off ${out}"
+      return 0
+    fi
+  fi
+  echo "warn: ${out} を OFF にできない（wlr-randr / xrandr を確認）"
+  return 1
+}
+
+# パッド出力を ON に戻す（座標は "X,Y"、サイズは "WxH"）
+output_on_at() {
+  local out="$1"
+  local pos="${2:-}"
+  local size="${3:-}"
+  [[ -z "${out}" ]] && return 1
+  local x y
+  x="${pos%,*}"
+  y="${pos#*,}"
+  if command -v wlr-randr >/dev/null 2>&1; then
+    if [[ -n "${pos}" && "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
+      if wlr-randr --output "${out}" --on --pos "${x},${y}" 2>/dev/null; then
+        echo "wlr-randr on ${out} @ ${x},${y}"
+        return 0
+      fi
+    fi
+    if wlr-randr --output "${out}" --on 2>/dev/null; then
+      echo "wlr-randr on ${out}"
+      return 0
+    fi
+  fi
+  export DISPLAY="${DISPLAY:-:0}"
+  if command -v xrandr >/dev/null 2>&1; then
+    if [[ -n "${pos}" && "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
+      if [[ -n "${size}" && "${size}" == *x* ]]; then
+        if DISPLAY="${DISPLAY}" xrandr --output "${out}" --mode "${size}" --pos "${x}x${y}" 2>/dev/null; then
+          echo "xrandr on ${out} mode=${size} @ ${x}x${y}"
+          return 0
+        fi
+      fi
+      if DISPLAY="${DISPLAY}" xrandr --output "${out}" --auto --pos "${x}x${y}" 2>/dev/null; then
+        echo "xrandr on ${out} auto @ ${x}x${y}"
+        return 0
+      fi
+    fi
+    if DISPLAY="${DISPLAY}" xrandr --output "${out}" --auto 2>/dev/null; then
+      echo "xrandr on ${out} auto"
+      return 0
+    fi
+  fi
+  echo "warn: ${out} を ON に戻せない"
+  return 1
+}
+
+restore_pad_output_if_needed() {
+  if (( PAD_WAS_OFF == 1 )) && [[ -n "${PAD_OUTPUT:-}" ]]; then
+    echo "cleanup: restore pad output ${PAD_OUTPUT}"
+    output_on_at "${PAD_OUTPUT}" "${PAD_POSITION:-}" "${PAD_PIN_SIZE:-${PAD_SIZE:-}}" || true
+    PAD_WAS_OFF=0
+  fi
+}
+trap restore_pad_output_if_needed EXIT
+
 # labwc 等ではフルスクリーンが「ポインタのある出力」に付きやすい
 # size があればその出力の中央へ（"WxH"）
 warp_pointer_to_pos() {
@@ -496,12 +573,36 @@ MAIN_ARGS=("${CHROME_ARGS[@]}")
 
 echo "session DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} ozone=${OZONE}"
 echo "main: ${APP_URL} pos=${POSITION:--} size=${SIZE:--} output=${MAIN_OUTPUT_NAME:--} connected=${CONNECTED_N} pad_mode=${PAD_MODE}"
-echo "pin: main_size=${MAIN_PIN_SIZE:--} pad_output=${PAD_OUTPUT:--} pad_pos=${PAD_POSITION:--}"
+echo "pin: main_size=${MAIN_PIN_SIZE:--} pad_output=${PAD_OUTPUT:--} pad_pos=${PAD_POSITION:--} blank_pad=${BLANK_PAD}"
 
-# DSI が primary のままだと両方サブに付く → 本体出力を primary に
+# 本体起動中はパッド出力を消す → 唯一の画面＝HDMI にフルスクリーンが付く
+BLANK_PAD_ENABLED=0
+case "${BLANK_PAD}" in
+  1|yes|true|on) BLANK_PAD_ENABLED=1 ;;
+esac
+if (( LAUNCH_PAD == 1 && BLANK_PAD_ENABLED == 1 )) && [[ -n "${PAD_OUTPUT}" ]]; then
+  if output_off "${PAD_OUTPUT}"; then
+    PAD_WAS_OFF=1
+    sleep 1
+    # 出力構成が変わったので本体座標を取り直す
+    if [[ -z "${TCR_KIOSK_POSITION:-}" ]]; then
+      POSITION=""
+    fi
+    MAIN_GEOM="$(resolve_geom_for_output "${MAIN_OUTPUT_NAME}")"
+    apply_geom_to_vars "${MAIN_GEOM}" main
+    if [[ -z "${MAIN_PIN_SIZE}" && -n "${MAIN_GEOM}" ]]; then
+      # shellcheck disable=SC2086
+      set -- ${MAIN_GEOM}
+      MAIN_PIN_SIZE="${1}x${2}"
+    fi
+    echo "after pad-off: main pos=${POSITION:--} size=${MAIN_PIN_SIZE:--}"
+    # build_args を座標更新後にもう一度
+    build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}" "tcr-kiosk-main"
+    MAIN_ARGS=("${CHROME_ARGS[@]}")
+  fi
+fi
+
 set_output_primary "${MAIN_OUTPUT_NAME}"
-
-# 本体がマップされるまでポインタを HDMI 中央に固定
 warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
 sleep 1
 "${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" &
@@ -534,16 +635,35 @@ if (( LAUNCH_PAD == 1 )); then
       sleep 1
     done
   fi
+
+  # パッド出力を復帰してからパッドを起動
+  if (( PAD_WAS_OFF == 1 )); then
+    output_on_at "${PAD_OUTPUT}" "${PAD_POSITION}" "${PAD_PIN_SIZE:-${PAD_SIZE:-}}" || true
+    PAD_WAS_OFF=0
+    sleep 1
+    # 復帰後のパッド座標を再取得
+    if [[ -z "${TCR_PAD_POSITION:-}" ]]; then
+      PAD_POSITION=""
+    fi
+    PAD_GEOM="$(resolve_geom_for_output "${PAD_OUTPUT}")"
+    apply_geom_to_vars "${PAD_GEOM}" pad
+    if [[ -z "${PAD_PIN_SIZE}" && -n "${PAD_GEOM}" ]]; then
+      # shellcheck disable=SC2086
+      set -- ${PAD_GEOM}
+      PAD_PIN_SIZE="${1}x${2}"
+    fi
+    echo "after pad-on: pad pos=${PAD_POSITION:--} size=${PAD_PIN_SIZE:--}"
+  fi
+
   build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}" "tcr-kiosk-pad"
   PAD_ARGS=("${CHROME_ARGS[@]}")
   echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
   pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-  # パッド用に一瞬だけポインタをサブへ → 起動直後に HDMI へ戻す
   warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-  sleep 0.4
+  sleep 0.5
   "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
   PAD_PID=$!
-  sleep 1.5
+  sleep 2
   set_output_primary "${MAIN_OUTPUT_NAME}"
   warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
   pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
@@ -553,7 +673,6 @@ if (( LAUNCH_PAD == 1 )); then
   else
     pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
   fi
-  # 本体を HDMI に留め、ポインタも HDMI に戻し続ける
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     set_output_primary "${MAIN_OUTPUT_NAME}"
     pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
