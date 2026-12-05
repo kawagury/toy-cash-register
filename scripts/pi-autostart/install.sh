@@ -10,9 +10,10 @@
 #   TCR_PAD_OUTPUT        パッド（サブ）モニタ名
 #   TCR_KIOSK_SWAP        1＝本体とパッドの自動／明示割当を入れ替え
 #   TCR_KIOSK_PAD         1|0|auto（既定 auto＝2枚ならパッドも起動）
-#   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 10）
-#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。白画面なら auto）
-#   TCR_KIOSK_FORCE_X11   1＝デュアル時だけ ozone=x11 強制（白画面に注意）
+#   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 15）
+#   TCR_KIOSK_SET_PRIMARY 1＝起動時に本体出力を primary 化（両方サブ対策・既定 1）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
+#   TCR_KIOSK_FORCE_X11   1＝デュアル時だけ ozone=x11 強制
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 #
 # 前提:
@@ -105,7 +106,8 @@ echo "wrote ${UNIT_OUT}"
   echo "TCR_KIOSK_FORCE_X11=${TCR_KIOSK_FORCE_X11:-0}"
   echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-5}"
   echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
-  echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-10}"
+  echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-15}"
+  echo "TCR_KIOSK_SET_PRIMARY=${TCR_KIOSK_SET_PRIMARY:-1}"
   echo "TCR_KIOSK_SWAP=${TCR_KIOSK_SWAP:-0}"
   # Pi の DSI+HDMI を検出したら、未指定でも HDMI=本体 / DSI=パッドを書き込む
   _detect_hdmi=""
