@@ -14,7 +14,8 @@
 #   TCR_PAD_SIZE          パッドサイズ "WxH"（未指定なら付けない）
 #   TCR_PAD_DELAY_SEC     本体起動後にパッドを出すまでの秒（既定 10）
 #   TCR_KIOSK_SWAP        1 なら本体／パッドの自動割当を入れ替え（サブに本体が出るとき）
-#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。白画面時は auto のまま）
+#   TCR_KIOSK_FORCE_X11   1 のときだけデュアルで ozone=x11 を強制（配置優先・白画面に注意）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 set -uo pipefail
 
@@ -50,6 +51,7 @@ PAD_SIZE="${TCR_PAD_SIZE:-}"
 PAD_URL="${TCR_PAD_URL:-}"
 PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-10}"
 SWAP_OUTPUTS="${TCR_KIOSK_SWAP:-0}"
+FORCE_X11="${TCR_KIOSK_FORCE_X11:-0}"
 # 幾何からサイズを自動で埋めるか（既定 0＝しない）
 AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
 
@@ -406,11 +408,16 @@ build_args() {
   fi
 }
 
-# 2画面では位置指定のため x11 を既定に（auto のままだと両方 DSI に吸われやすい）
-if (( LAUNCH_PAD == 1 )) && [[ "${OZONE}" == "auto" ]]; then
-  OZONE="x11"
-  echo "dual display: ozone forced to x11 for placement (set TCR_KIOSK_OZONE to override)"
-fi
+# 以前はデュアル時に ozone=x11 を自動強制していたが、環境によっては白画面になる。
+# 配置は window-position / ポインタ / xdotool に任せ、x11 強制は明示時のみ。
+case "${FORCE_X11}" in
+  1|yes|true|on)
+    if (( LAUNCH_PAD == 1 )) && [[ "${OZONE}" == "auto" ]]; then
+      OZONE="x11"
+      echo "dual display: ozone forced to x11 (TCR_KIOSK_FORCE_X11=1)"
+    fi
+    ;;
+esac
 
 # ピン留め用に幾何からサイズを控える（--window-size は付けないが移動後に使う）
 MAIN_PIN_SIZE="${SIZE}"
