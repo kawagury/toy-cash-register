@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.26**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.27**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -118,8 +118,8 @@ bash scripts/pi-autostart/install.sh
 1. **Pi 典型**: `HDMI-*`＝本体、`DSI-*`＝パッド（タッチサブ）
 2. それ以外: 面積が大きい方＝本体
 
-2枚時はパッドも自動起動。起動時に **本体出力（HDMI）を primary** にし、ポインタを HDMI に置いてから本体→（待ち）→パッドの順で出します（DSI が primary だと両方サブに付きやすいため）。  
-`sudo apt install -y xdotool wmctrl` 推奨。`ozone=x11` 自動強制はしません（`TCR_KIOSK_FORCE_X11=1` で明示可）。
+2枚時はパッドも自動起動。**本体起動中だけ DSI（パッド出力）を OFF** にし、HDMI のみの状態で本体を全画面化してから DSI を戻してパッドを出します（`TCR_KIOSK_BLANK_PAD=1`）。  
+`sudo apt install -y wlr-randr xdotool wmctrl` 推奨。
 
 ```bash
 # Pi（HDMI＝本体 / DSI＝パッド）
@@ -134,14 +134,14 @@ TCR_KIOSK_SWAP=1 bash scripts/pi-autostart/install.sh
 #### 白画面／両方ともサブ（DSI）に出るとき
 
 ```bash
+sudo apt install -y wlr-randr xdotool wmctrl
 pkill -f chromium || true
 rm -rf ~/.config/toy-cash-register/chromium-kiosk ~/.config/toy-cash-register/chromium-pad
 cd ~/toy-cash-register
-TCR_KIOSK_OZONE=auto TCR_KIOSK_FORCE_X11=0 TCR_KIOSK_SET_PRIMARY=1 \
-  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 TCR_PAD_DELAY_SEC=15 \
+TCR_KIOSK_BLANK_PAD=1 TCR_KIOSK_SET_PRIMARY=1 TCR_KIOSK_OZONE=auto \
+  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
   bash scripts/pi-autostart/install.sh
-# ログに primary -> HDMI-A-2 が出るか確認: ~/.config/toy-cash-register/kiosk.log
-# OS の「画面の設定」でも HDMI をプライマリにしておくとより安定
+# ログで off DSI-1 → 本体起動 → on DSI-1 を確認: ~/.config/toy-cash-register/kiosk.log
 ```
 
 #### 「Unlock keyring」が出るとき

@@ -11,7 +11,8 @@
 #   TCR_KIOSK_SWAP        1＝本体とパッドの自動／明示割当を入れ替え
 #   TCR_KIOSK_PAD         1|0|auto（既定 auto＝2枚ならパッドも起動）
 #   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 15）
-#   TCR_KIOSK_SET_PRIMARY 1＝起動時に本体出力を primary 化（両方サブ対策・既定 1）
+#   TCR_KIOSK_SET_PRIMARY 1＝起動時に本体出力を primary 化（既定 1）
+#   TCR_KIOSK_BLANK_PAD   1＝本体起動中だけ DSI 等パッド出力を OFF（既定 1）
 #   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
 #   TCR_KIOSK_FORCE_X11   1＝デュアル時だけ ozone=x11 強制
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
@@ -108,6 +109,7 @@ echo "wrote ${UNIT_OUT}"
   echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
   echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-15}"
   echo "TCR_KIOSK_SET_PRIMARY=${TCR_KIOSK_SET_PRIMARY:-1}"
+  echo "TCR_KIOSK_BLANK_PAD=${TCR_KIOSK_BLANK_PAD:-1}"
   echo "TCR_KIOSK_SWAP=${TCR_KIOSK_SWAP:-0}"
   # Pi の DSI+HDMI を検出したら、未指定でも HDMI=本体 / DSI=パッドを書き込む
   _detect_hdmi=""
@@ -216,8 +218,8 @@ echo "  bash scripts/pi-autostart/install.sh"
 echo "明示例（河口さんの構成）:"
 echo "  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \\"
 echo "    bash scripts/pi-autostart/install.sh"
-echo "ウィンドウ押し戻し用（推奨）:"
-echo "  sudo apt install -y xdotool wmctrl"
+echo "デュアル配置ツール（推奨）:"
+echo "  sudo apt install -y xdotool wmctrl wlr-randr"
 echo "設定は ${ENV_FILE} に保存されます。"
 echo
 echo "白画面のとき（プロファイル初期化・ozone=auto）:"
