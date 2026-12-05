@@ -167,8 +167,29 @@ chmod +x "${DESKTOP_OUT}"
 echo "wrote ${DESKTOP_OUT}"
 
 systemctl --user daemon-reload
-systemctl --user enable --now "${UNIT_NAME}"
-echo "enabled user service: ${UNIT_NAME}"
+systemctl --user enable "${UNIT_NAME}"
+# 再 install 時も確実に新コードで立ち上がるよう restart
+if ! systemctl --user restart "${UNIT_NAME}"; then
+  echo "warn: ${UNIT_NAME} の restart に失敗。手動: systemctl --user restart ${UNIT_NAME}" >&2
+else
+  echo "restarted user service: ${UNIT_NAME}"
+fi
+# 起動確認（最大約5秒）
+_proxy_ok=0
+for _ in 1 2 3 4 5; do
+  if curl -sf --max-time 1 "http://127.0.0.1:8787/health" >/dev/null 2>&1; then
+    _proxy_ok=1
+    break
+  fi
+  sleep 1
+done
+if (( _proxy_ok == 1 )); then
+  echo "proxy health: OK (http://127.0.0.1:8787/health)"
+else
+  echo "warn: proxy の /health に届きません。次を確認:"
+  echo "  systemctl --user status ${UNIT_NAME} --no-pager"
+  echo "  journalctl --user -u ${UNIT_NAME} -n 30 --no-pager"
+fi
 
 if command -v loginctl >/dev/null 2>&1; then
   if loginctl enable-linger "$(id -un)" 2>/dev/null; then

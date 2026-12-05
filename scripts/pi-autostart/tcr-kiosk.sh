@@ -563,6 +563,12 @@ if [[ -z "${PAD_PIN_SIZE}" && -n "${PAD_GEOM:-}" ]]; then
   PAD_PIN_SIZE="${1}x${2}"
 fi
 
+# blank 前後で座標が空にならないよう、消す前の値を保持する
+SAVED_MAIN_POSITION="${POSITION}"
+SAVED_MAIN_PIN_SIZE="${MAIN_PIN_SIZE}"
+SAVED_PAD_POSITION="${PAD_POSITION}"
+SAVED_PAD_PIN_SIZE="${PAD_PIN_SIZE}"
+
 MAIN_PROFILE="${CONFIG_DIR}/chromium-kiosk"
 PAD_PROFILE="${CONFIG_DIR}/chromium-pad"
 sanitize_chromium_profile "${MAIN_PROFILE}"
@@ -584,16 +590,21 @@ if (( LAUNCH_PAD == 1 && BLANK_PAD_ENABLED == 1 )) && [[ -n "${PAD_OUTPUT}" ]]; 
   if output_off "${PAD_OUTPUT}"; then
     PAD_WAS_OFF=1
     sleep 1
-    # 出力構成が変わったので本体座標を取り直す
+    # 出力構成が変わったので本体座標を取り直す（取れなければ blank 前の座標を使う）
     if [[ -z "${TCR_KIOSK_POSITION:-}" ]]; then
       POSITION=""
-    fi
-    MAIN_GEOM="$(resolve_geom_for_output "${MAIN_OUTPUT_NAME}")"
-    apply_geom_to_vars "${MAIN_GEOM}" main
-    if [[ -z "${MAIN_PIN_SIZE}" && -n "${MAIN_GEOM}" ]]; then
-      # shellcheck disable=SC2086
-      set -- ${MAIN_GEOM}
-      MAIN_PIN_SIZE="${1}x${2}"
+      MAIN_GEOM="$(resolve_geom_for_output "${MAIN_OUTPUT_NAME}")"
+      apply_geom_to_vars "${MAIN_GEOM}" main
+      if [[ -z "${POSITION}" && -n "${SAVED_MAIN_POSITION}" ]]; then
+        POSITION="${SAVED_MAIN_POSITION}"
+      fi
+      if [[ -n "${MAIN_GEOM}" ]]; then
+        # shellcheck disable=SC2086
+        set -- ${MAIN_GEOM}
+        MAIN_PIN_SIZE="${1}x${2}"
+      elif [[ -z "${MAIN_PIN_SIZE}" && -n "${SAVED_MAIN_PIN_SIZE}" ]]; then
+        MAIN_PIN_SIZE="${SAVED_MAIN_PIN_SIZE}"
+      fi
     fi
     echo "after pad-off: main pos=${POSITION:--} size=${MAIN_PIN_SIZE:--}"
     # build_args を座標更新後にもう一度
@@ -638,49 +649,64 @@ if (( LAUNCH_PAD == 1 )); then
 
   # パッド出力を復帰してからパッドを起動
   if (( PAD_WAS_OFF == 1 )); then
+    # blank 前の座標を優先（復帰直後は xrandr が空を返すことがある）
+    if [[ -z "${PAD_POSITION}" && -n "${SAVED_PAD_POSITION}" ]]; then
+      PAD_POSITION="${SAVED_PAD_POSITION}"
+    fi
+    if [[ -z "${PAD_PIN_SIZE}" && -n "${SAVED_PAD_PIN_SIZE}" ]]; then
+      PAD_PIN_SIZE="${SAVED_PAD_PIN_SIZE}"
+    fi
     output_on_at "${PAD_OUTPUT}" "${PAD_POSITION}" "${PAD_PIN_SIZE:-${PAD_SIZE:-}}" || true
     PAD_WAS_OFF=0
-    sleep 1
-    # 復帰後のパッド座標を再取得
+    sleep 2
+    # 復帰後に取れれば座標を更新。空なら saved を維持（消さない）
     if [[ -z "${TCR_PAD_POSITION:-}" ]]; then
-      PAD_POSITION=""
-    fi
-    PAD_GEOM="$(resolve_geom_for_output "${PAD_OUTPUT}")"
-    apply_geom_to_vars "${PAD_GEOM}" pad
-    if [[ -z "${PAD_PIN_SIZE}" && -n "${PAD_GEOM}" ]]; then
-      # shellcheck disable=SC2086
-      set -- ${PAD_GEOM}
-      PAD_PIN_SIZE="${1}x${2}"
+      NEW_PAD_GEOM="$(resolve_geom_for_output "${PAD_OUTPUT}")"
+      if [[ -n "${NEW_PAD_GEOM}" ]]; then
+        PAD_POSITION=""
+        apply_geom_to_vars "${NEW_PAD_GEOM}" pad
+        PAD_GEOM="${NEW_PAD_GEOM}"
+        # shellcheck disable=SC2086
+        set -- ${NEW_PAD_GEOM}
+        PAD_PIN_SIZE="${1}x${2}"
+      elif [[ -z "${PAD_POSITION}" && -n "${SAVED_PAD_POSITION}" ]]; then
+        PAD_POSITION="${SAVED_PAD_POSITION}"
+        PAD_PIN_SIZE="${SAVED_PAD_PIN_SIZE:-${PAD_PIN_SIZE}}"
+      fi
     fi
     echo "after pad-on: pad pos=${PAD_POSITION:--} size=${PAD_PIN_SIZE:--}"
   fi
 
-  build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}" "tcr-kiosk-pad"
-  PAD_ARGS=("${CHROME_ARGS[@]}")
-  echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
-  pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-  warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-  sleep 0.5
-  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
-  PAD_PID=$!
-  sleep 2
-  set_output_primary "${MAIN_OUTPUT_NAME}"
-  warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
-  pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-  if ! kill -0 "${PAD_PID}" 2>/dev/null; then
-    echo "warn: パッド Chromium が起動に失敗。本体のみ継続します。"
-    PAD_PID=""
+  if [[ -z "${PAD_POSITION}" ]]; then
+    echo "warn: パッド座標が空のため起動を中止（本体のみ継続）。TCR_PAD_OUTPUT / TCR_PAD_POSITION を確認。"
   else
-    pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-  fi
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    set_output_primary "${MAIN_OUTPUT_NAME}"
+    build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}" "tcr-kiosk-pad"
+    PAD_ARGS=("${CHROME_ARGS[@]}")
+    echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
+    # 本体はポインタを動かさず座標だけ押し戻し（ポインタを本体へ戻すとパッドがHDMIへ吸われる）
     pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-    warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
-    sleep 1
-  done
-  if [[ -n "${PAD_PID}" ]]; then
-    pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+    warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+    sleep 0.5
+    "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
+    PAD_PID=$!
+    sleep 2
+    if ! kill -0 "${PAD_PID}" 2>/dev/null; then
+      echo "warn: パッド Chromium が起動に失敗。本体のみ継続します。"
+      PAD_PID=""
+    else
+      wait_for_pid_window "${PAD_PID}" 15 || true
+      # パッド定着中はポインタを DSI に置き続け、本体へワープしない
+      for _ in 1 2 3 4 5 6 7 8; do
+        warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+        pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+        pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
+        sleep 1
+      done
+      set_output_primary "${MAIN_OUTPUT_NAME}"
+      # 最終ピンのみ（ポインタは動かさない＝パッドを HDMI に引き戻さない）
+      pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
+      pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+    fi
   fi
 fi
 
