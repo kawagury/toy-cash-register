@@ -11,7 +11,8 @@
 #   TCR_KIOSK_SWAP        1＝本体とパッドの自動／明示割当を入れ替え
 #   TCR_KIOSK_PAD         1|0|auto（既定 auto＝2枚ならパッドも起動）
 #   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 10）
-#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。白画面なら auto）
+#   TCR_KIOSK_FORCE_X11   1＝デュアル時だけ ozone=x11 強制（白画面に注意）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
 #
 # 前提:
@@ -101,6 +102,7 @@ echo "wrote ${UNIT_OUT}"
   echo "TCR_APP_URL=${APP_URL}"
   echo "TCR_CHROMIUM=${CHROMIUM}"
   echo "TCR_KIOSK_OZONE=${TCR_KIOSK_OZONE:-auto}"
+  echo "TCR_KIOSK_FORCE_X11=${TCR_KIOSK_FORCE_X11:-0}"
   echo "TCR_KIOSK_WAIT_SEC=${TCR_KIOSK_WAIT_SEC:-5}"
   echo "TCR_KIOSK_PAD=${TCR_KIOSK_PAD:-auto}"
   echo "TCR_PAD_DELAY_SEC=${TCR_PAD_DELAY_SEC:-10}"
@@ -216,10 +218,12 @@ echo "ウィンドウ押し戻し用（推奨）:"
 echo "  sudo apt install -y xdotool wmctrl"
 echo "設定は ${ENV_FILE} に保存されます。"
 echo
-echo "不調時（プロファイル初期化・本体のみ）:"
+echo "白画面のとき（プロファイル初期化・ozone=auto）:"
 echo "  pkill -f chromium || true"
 echo "  rm -rf ${CONFIG_DIR}/chromium-kiosk ${CONFIG_DIR}/chromium-pad"
-echo "  TCR_KIOSK_PAD=0 bash scripts/pi-autostart/install.sh"
+echo "  TCR_KIOSK_OZONE=auto TCR_KIOSK_FORCE_X11=0 \\"
+echo "    TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \\"
+echo "    bash scripts/pi-autostart/install.sh"
 echo "  ログ: ${CONFIG_DIR}/kiosk.log"
 
 echo
