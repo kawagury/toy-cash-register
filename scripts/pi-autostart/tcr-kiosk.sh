@@ -12,13 +12,10 @@
 #   TCR_PAD_OUTPUT        パッド（サブ）の出力名
 #   TCR_PAD_POSITION      パッド座標 "X,Y"
 #   TCR_PAD_SIZE          パッドサイズ "WxH"（未指定なら付けない）
-#   TCR_PAD_DELAY_SEC     本体マップ待ち秒（既定 15。短いと本体も DSI に付く）
-#   TCR_KIOSK_SWAP        1 なら本体／パッドの自動割当を入れ替え
-#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto。白画面時は auto）
-#   TCR_KIOSK_FORCE_X11   1 のときだけデュアルで ozone=x11 強制
+#   TCR_PAD_DELAY_SEC     本体起動後にパッドを出すまでの秒（既定 10）
+#   TCR_KIOSK_SWAP        1 なら本体／パッドの自動割当を入れ替え（サブに本体が出るとき）
+#   TCR_KIOSK_OZONE       auto|x11|wayland（既定 auto）
 #   TCR_KIOSK_WAIT_SEC    起動前待機秒（既定 5）
-#   TCR_KIOSK_SET_PRIMARY 1=本体出力を xrandr --primary する（既定 1）
-#   TCR_KIOSK_BLANK_PAD   1=本体起動中だけパッド出力を OFF（既定 1。両方サブの本命対策）
 set -uo pipefail
 
 CONFIG_DIR="${HOME}/.config/toy-cash-register"
@@ -51,14 +48,10 @@ PAD_OUTPUT="${TCR_PAD_OUTPUT:-}"
 PAD_POSITION="${TCR_PAD_POSITION:-}"
 PAD_SIZE="${TCR_PAD_SIZE:-}"
 PAD_URL="${TCR_PAD_URL:-}"
-PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-15}"
+PAD_DELAY_SEC="${TCR_PAD_DELAY_SEC:-10}"
 SWAP_OUTPUTS="${TCR_KIOSK_SWAP:-0}"
-FORCE_X11="${TCR_KIOSK_FORCE_X11:-0}"
-SET_PRIMARY="${TCR_KIOSK_SET_PRIMARY:-1}"
-BLANK_PAD="${TCR_KIOSK_BLANK_PAD:-1}"
 # 幾何からサイズを自動で埋めるか（既定 0＝しない）
 AUTO_SIZE="${TCR_KIOSK_AUTO_SIZE:-0}"
-PAD_WAS_OFF=0
 
 if [[ -z "${CHROMIUM}" ]]; then
   for c in chromium chromium-browser; do
@@ -278,115 +271,16 @@ sanitize_chromium_profile() {
   fi
 }
 
-# 本体出力を primary にする（DSI が primary だと両方サブに付きやすい）
-set_output_primary() {
-  local out="$1"
-  [[ -z "${out}" ]] && return 0
-  case "${SET_PRIMARY}" in
-    0|no|false|off) return 0 ;;
-  esac
-  export DISPLAY="${DISPLAY:-:0}"
-  if command -v xrandr >/dev/null 2>&1; then
-    if DISPLAY="${DISPLAY}" xrandr --output "${out}" --primary 2>/dev/null; then
-      echo "xrandr primary -> ${out}"
-    else
-      echo "warn: xrandr --primary ${out} に失敗（続行）"
-    fi
-  fi
-}
-
-# パッド出力を一時 OFF（本体起動中は HDMI のみにしてマップ先を強制）
-output_off() {
-  local out="$1"
-  [[ -z "${out}" ]] && return 1
-  if command -v wlr-randr >/dev/null 2>&1; then
-    if wlr-randr --output "${out}" --off 2>/dev/null; then
-      echo "wlr-randr off ${out}"
-      return 0
-    fi
-  fi
-  export DISPLAY="${DISPLAY:-:0}"
-  if command -v xrandr >/dev/null 2>&1; then
-    if DISPLAY="${DISPLAY}" xrandr --output "${out}" --off 2>/dev/null; then
-      echo "xrandr off ${out}"
-      return 0
-    fi
-  fi
-  echo "warn: ${out} を OFF にできない（wlr-randr / xrandr を確認）"
-  return 1
-}
-
-# パッド出力を ON に戻す（座標は "X,Y"、サイズは "WxH"）
-output_on_at() {
-  local out="$1"
-  local pos="${2:-}"
-  local size="${3:-}"
-  [[ -z "${out}" ]] && return 1
+# labwc 等ではフルスクリーンが「ポインタのある出力」に付きやすい
+warp_pointer_to_pos() {
+  local pos="$1"
+  [[ -z "${pos}" ]] && return 0
   local x y
   x="${pos%,*}"
   y="${pos#*,}"
-  if command -v wlr-randr >/dev/null 2>&1; then
-    if [[ -n "${pos}" && "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
-      if wlr-randr --output "${out}" --on --pos "${x},${y}" 2>/dev/null; then
-        echo "wlr-randr on ${out} @ ${x},${y}"
-        return 0
-      fi
-    fi
-    if wlr-randr --output "${out}" --on 2>/dev/null; then
-      echo "wlr-randr on ${out}"
-      return 0
-    fi
-  fi
-  export DISPLAY="${DISPLAY:-:0}"
-  if command -v xrandr >/dev/null 2>&1; then
-    if [[ -n "${pos}" && "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
-      if [[ -n "${size}" && "${size}" == *x* ]]; then
-        if DISPLAY="${DISPLAY}" xrandr --output "${out}" --mode "${size}" --pos "${x}x${y}" 2>/dev/null; then
-          echo "xrandr on ${out} mode=${size} @ ${x}x${y}"
-          return 0
-        fi
-      fi
-      if DISPLAY="${DISPLAY}" xrandr --output "${out}" --auto --pos "${x}x${y}" 2>/dev/null; then
-        echo "xrandr on ${out} auto @ ${x}x${y}"
-        return 0
-      fi
-    fi
-    if DISPLAY="${DISPLAY}" xrandr --output "${out}" --auto 2>/dev/null; then
-      echo "xrandr on ${out} auto"
-      return 0
-    fi
-  fi
-  echo "warn: ${out} を ON に戻せない"
-  return 1
-}
-
-restore_pad_output_if_needed() {
-  if (( PAD_WAS_OFF == 1 )) && [[ -n "${PAD_OUTPUT:-}" ]]; then
-    echo "cleanup: restore pad output ${PAD_OUTPUT}"
-    output_on_at "${PAD_OUTPUT}" "${PAD_POSITION:-}" "${PAD_PIN_SIZE:-${PAD_SIZE:-}}" || true
-    PAD_WAS_OFF=0
-  fi
-}
-trap restore_pad_output_if_needed EXIT
-
-# labwc 等ではフルスクリーンが「ポインタのある出力」に付きやすい
-# size があればその出力の中央へ（"WxH"）
-warp_pointer_to_pos() {
-  local pos="$1"
-  local size="${2:-}"
-  [[ -z "${pos}" ]] && return 0
-  local x y w h
-  x="${pos%,*}"
-  y="${pos#*,}"
   [[ -z "${x}" || -z "${y}" ]] && return 0
-  if [[ -n "${size}" && "${size}" == *x* ]]; then
-    w="${size%x*}"
-    h="${size#*x}"
-    if [[ "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ && "${w}" =~ ^[0-9]+$ && "${h}" =~ ^[0-9]+$ ]]; then
-      x=$((x + w / 2))
-      y=$((y + h / 2))
-    fi
-  elif [[ "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
+  # 出力の中央付近へ（端だと別出力に吸われることがある）
+  if [[ "${x}" =~ ^[0-9]+$ && "${y}" =~ ^[0-9]+$ ]]; then
     x=$((x + 120))
     y=$((y + 120))
   fi
@@ -396,28 +290,6 @@ warp_pointer_to_pos() {
   elif command -v wlrctl >/dev/null 2>&1; then
     wlrctl pointer move "${x}" "${y}" 2>/dev/null || true
   fi
-}
-
-# Chromium ウィンドウが少なくとも1つ見えるまで待つ
-wait_for_pid_window() {
-  local pid="$1"
-  local timeout_sec="${2:-20}"
-  local i=0
-  if ! command -v xdotool >/dev/null 2>&1; then
-    sleep "${timeout_sec}"
-    return 0
-  fi
-  export DISPLAY="${DISPLAY:-:0}"
-  while (( i < timeout_sec )); do
-    if xdotool search --pid "${pid}" 2>/dev/null | grep -q .; then
-      echo "window ready for pid=${pid} (${i}s)"
-      return 0
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  echo "warn: pid=${pid} のウィンドウ待ちがタイムアウト（${timeout_sec}s）"
-  return 1
 }
 
 # Chromium ウィンドウを指定座標へ押し戻す（サブに吸われた本体の救済）
@@ -510,7 +382,6 @@ build_args() {
   local pos="$1"
   local size="$2"
   local profile="$3"
-  local wm_class="${4:-}"
   CHROME_ARGS=(
     --kiosk
     --noerrdialogs
@@ -524,9 +395,6 @@ build_args() {
     --use-mock-keyring
     --user-data-dir="${profile}"
   )
-  if [[ -n "${wm_class}" ]]; then
-    CHROME_ARGS+=(--class="${wm_class}")
-  fi
   if [[ -n "${OZONE}" && "${OZONE}" != "auto" ]]; then
     CHROME_ARGS+=(--ozone-platform="${OZONE}")
   fi
@@ -538,16 +406,11 @@ build_args() {
   fi
 }
 
-# 以前はデュアル時に ozone=x11 を自動強制していたが、環境によっては白画面になる。
-# 配置は window-position / ポインタ / xdotool に任せ、x11 強制は明示時のみ。
-case "${FORCE_X11}" in
-  1|yes|true|on)
-    if (( LAUNCH_PAD == 1 )) && [[ "${OZONE}" == "auto" ]]; then
-      OZONE="x11"
-      echo "dual display: ozone forced to x11 (TCR_KIOSK_FORCE_X11=1)"
-    fi
-    ;;
-esac
+# 2画面では位置指定のため x11 を既定に（auto のままだと両方 DSI に吸われやすい）
+if (( LAUNCH_PAD == 1 )) && [[ "${OZONE}" == "auto" ]]; then
+  OZONE="x11"
+  echo "dual display: ozone forced to x11 for placement (set TCR_KIOSK_OZONE to override)"
+fi
 
 # ピン留め用に幾何からサイズを控える（--window-size は付けないが移動後に使う）
 MAIN_PIN_SIZE="${SIZE}"
@@ -563,76 +426,39 @@ if [[ -z "${PAD_PIN_SIZE}" && -n "${PAD_GEOM:-}" ]]; then
   PAD_PIN_SIZE="${1}x${2}"
 fi
 
-# blank 前後で座標が空にならないよう、消す前の値を保持する
-SAVED_MAIN_POSITION="${POSITION}"
-SAVED_MAIN_PIN_SIZE="${MAIN_PIN_SIZE}"
-SAVED_PAD_POSITION="${PAD_POSITION}"
-SAVED_PAD_PIN_SIZE="${PAD_PIN_SIZE}"
-
 MAIN_PROFILE="${CONFIG_DIR}/chromium-kiosk"
 PAD_PROFILE="${CONFIG_DIR}/chromium-pad"
 sanitize_chromium_profile "${MAIN_PROFILE}"
 sanitize_chromium_profile "${PAD_PROFILE}"
 
-build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}" "tcr-kiosk-main"
+build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}"
 MAIN_ARGS=("${CHROME_ARGS[@]}")
 
 echo "session DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} ozone=${OZONE}"
 echo "main: ${APP_URL} pos=${POSITION:--} size=${SIZE:--} output=${MAIN_OUTPUT_NAME:--} connected=${CONNECTED_N} pad_mode=${PAD_MODE}"
-echo "pin: main_size=${MAIN_PIN_SIZE:--} pad_output=${PAD_OUTPUT:--} pad_pos=${PAD_POSITION:--} blank_pad=${BLANK_PAD}"
+echo "pin: main_size=${MAIN_PIN_SIZE:--} pad_output=${PAD_OUTPUT:--} pad_pos=${PAD_POSITION:--}"
 
-# 本体起動中はパッド出力を消す → 唯一の画面＝HDMI にフルスクリーンが付く
-BLANK_PAD_ENABLED=0
-case "${BLANK_PAD}" in
-  1|yes|true|on) BLANK_PAD_ENABLED=1 ;;
-esac
-if (( LAUNCH_PAD == 1 && BLANK_PAD_ENABLED == 1 )) && [[ -n "${PAD_OUTPUT}" ]]; then
-  if output_off "${PAD_OUTPUT}"; then
-    PAD_WAS_OFF=1
-    sleep 1
-    # 出力構成が変わったので本体座標を取り直す（取れなければ blank 前の座標を使う）
-    if [[ -z "${TCR_KIOSK_POSITION:-}" ]]; then
-      POSITION=""
-      MAIN_GEOM="$(resolve_geom_for_output "${MAIN_OUTPUT_NAME}")"
-      apply_geom_to_vars "${MAIN_GEOM}" main
-      if [[ -z "${POSITION}" && -n "${SAVED_MAIN_POSITION}" ]]; then
-        POSITION="${SAVED_MAIN_POSITION}"
-      fi
-      if [[ -n "${MAIN_GEOM}" ]]; then
-        # shellcheck disable=SC2086
-        set -- ${MAIN_GEOM}
-        MAIN_PIN_SIZE="${1}x${2}"
-      elif [[ -z "${MAIN_PIN_SIZE}" && -n "${SAVED_MAIN_PIN_SIZE}" ]]; then
-        MAIN_PIN_SIZE="${SAVED_MAIN_PIN_SIZE}"
-      fi
-    fi
-    echo "after pad-off: main pos=${POSITION:--} size=${MAIN_PIN_SIZE:--}"
-    # build_args を座標更新後にもう一度
-    build_args "${POSITION}" "${SIZE}" "${MAIN_PROFILE}" "tcr-kiosk-main"
-    MAIN_ARGS=("${CHROME_ARGS[@]}")
-  fi
-fi
-
-set_output_primary "${MAIN_OUTPUT_NAME}"
-warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
-sleep 1
+# labwc 等は「ポインタのある出力」にフルスクリーンが付くことが多い。
+# 本体がマップされるまでポインタを本体側に固定し、先にパッド側へ動かすと本体がサブに吸われる。
+warp_pointer_to_pos "${POSITION:-0,0}"
+sleep 0.5
 "${CHROMIUM}" "${MAIN_ARGS[@]}" --app="${APP_URL}" &
 MAIN_PID=$!
 
+# 本体が即死していないか確認
 sleep 2
 if ! kill -0 "${MAIN_PID}" 2>/dev/null; then
   echo "error: 本体 Chromium が起動直後に終了しました。kiosk.log / プロファイルを確認してください。"
   echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end (main failed) ====="
   exit 1
 fi
-wait_for_pid_window "${MAIN_PID}" 25 || true
 pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-set_output_primary "${MAIN_OUTPUT_NAME}"
 
 PAD_PID=""
 if (( LAUNCH_PAD == 1 )); then
+  # 本体ウィンドウ生成を待ってからポインタを移す（短いと本体がサブ画面へマップされる）
   if [[ "${PAD_DELAY_SEC}" =~ ^[0-9]+$ ]] && (( PAD_DELAY_SEC > 0 )); then
-    echo "wait ${PAD_DELAY_SEC}s for main to settle on ${MAIN_OUTPUT_NAME:-main} before pad..."
+    echo "wait ${PAD_DELAY_SEC}s for main to map before pad..."
     end=$((SECONDS + PAD_DELAY_SEC))
     while (( SECONDS < end )); do
       if ! kill -0 "${MAIN_PID}" 2>/dev/null; then
@@ -640,73 +466,34 @@ if (( LAUNCH_PAD == 1 )); then
         echo "===== $(date -Iseconds 2>/dev/null || date) tcr-kiosk end (main died) ====="
         exit 1
       fi
-      set_output_primary "${MAIN_OUTPUT_NAME}"
-      warp_pointer_to_pos "${POSITION:-0,0}" "${MAIN_PIN_SIZE}"
+      warp_pointer_to_pos "${POSITION:-0,0}"
       pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
       sleep 1
     done
   fi
-
-  # パッド出力を復帰してからパッドを起動
-  if (( PAD_WAS_OFF == 1 )); then
-    # blank 前の座標を優先（復帰直後は xrandr が空を返すことがある）
-    if [[ -z "${PAD_POSITION}" && -n "${SAVED_PAD_POSITION}" ]]; then
-      PAD_POSITION="${SAVED_PAD_POSITION}"
-    fi
-    if [[ -z "${PAD_PIN_SIZE}" && -n "${SAVED_PAD_PIN_SIZE}" ]]; then
-      PAD_PIN_SIZE="${SAVED_PAD_PIN_SIZE}"
-    fi
-    output_on_at "${PAD_OUTPUT}" "${PAD_POSITION}" "${PAD_PIN_SIZE:-${PAD_SIZE:-}}" || true
-    PAD_WAS_OFF=0
-    sleep 2
-    # 復帰後に取れれば座標を更新。空なら saved を維持（消さない）
-    if [[ -z "${TCR_PAD_POSITION:-}" ]]; then
-      NEW_PAD_GEOM="$(resolve_geom_for_output "${PAD_OUTPUT}")"
-      if [[ -n "${NEW_PAD_GEOM}" ]]; then
-        PAD_POSITION=""
-        apply_geom_to_vars "${NEW_PAD_GEOM}" pad
-        PAD_GEOM="${NEW_PAD_GEOM}"
-        # shellcheck disable=SC2086
-        set -- ${NEW_PAD_GEOM}
-        PAD_PIN_SIZE="${1}x${2}"
-      elif [[ -z "${PAD_POSITION}" && -n "${SAVED_PAD_POSITION}" ]]; then
-        PAD_POSITION="${SAVED_PAD_POSITION}"
-        PAD_PIN_SIZE="${SAVED_PAD_PIN_SIZE:-${PAD_PIN_SIZE}}"
-      fi
-    fi
-    echo "after pad-on: pad pos=${PAD_POSITION:--} size=${PAD_PIN_SIZE:--}"
-  fi
-
-  if [[ -z "${PAD_POSITION}" ]]; then
-    echo "warn: パッド座標が空のため起動を中止（本体のみ継続）。TCR_PAD_OUTPUT / TCR_PAD_POSITION を確認。"
+  build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}"
+  PAD_ARGS=("${CHROME_ARGS[@]}")
+  echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
+  # パッド起動直前にも本体を HDMI 側へ再固定
+  pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
+  warp_pointer_to_pos "${PAD_POSITION}"
+  "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
+  PAD_PID=$!
+  sleep 2
+  if ! kill -0 "${PAD_PID}" 2>/dev/null; then
+    echo "warn: パッド Chromium が起動に失敗。本体のみ継続します。"
+    PAD_PID=""
   else
-    build_args "${PAD_POSITION}" "${PAD_SIZE}" "${PAD_PROFILE}" "tcr-kiosk-pad"
-    PAD_ARGS=("${CHROME_ARGS[@]}")
-    echo "pad:  ${PAD_URL} pos=${PAD_POSITION:--} size=${PAD_SIZE:--} output=${PAD_OUTPUT:-}"
-    # 本体はポインタを動かさず座標だけ押し戻し（ポインタを本体へ戻すとパッドがHDMIへ吸われる）
+    pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
+  fi
+  # パッド起動後に本体が DSI へ引きずられないよう数回押し戻す
+  for _ in 1 2 3 4 5 6 7 8; do
     pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-    warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-    sleep 0.5
-    "${CHROMIUM}" "${PAD_ARGS[@]}" --app="${PAD_URL}" &
-    PAD_PID=$!
-    sleep 2
-    if ! kill -0 "${PAD_PID}" 2>/dev/null; then
-      echo "warn: パッド Chromium が起動に失敗。本体のみ継続します。"
-      PAD_PID=""
-    else
-      wait_for_pid_window "${PAD_PID}" 15 || true
-      # パッド定着中はポインタを DSI に置き続け、本体へワープしない
-      for _ in 1 2 3 4 5 6 7 8; do
-        warp_pointer_to_pos "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-        pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-        pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-        sleep 1
-      done
-      set_output_primary "${MAIN_OUTPUT_NAME}"
-      # 最終ピンのみ（ポインタは動かさない＝パッドを HDMI に引き戻さない）
-      pin_pid_to_pos "${MAIN_PID}" "${POSITION}" "${MAIN_PIN_SIZE}"
-      pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
-    fi
+    warp_pointer_to_pos "${POSITION:-0,0}"
+    sleep 1
+  done
+  if [[ -n "${PAD_PID}" ]]; then
+    pin_pid_to_pos "${PAD_PID}" "${PAD_POSITION}" "${PAD_PIN_SIZE}"
   fi
 fi
 

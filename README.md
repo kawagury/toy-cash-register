@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.28**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.29**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -118,9 +118,13 @@ bash scripts/pi-autostart/install.sh
 1. **Pi 典型**: `HDMI-*`＝本体、`DSI-*`＝パッド（タッチサブ）
 2. それ以外: 面積が大きい方＝本体
 
-2枚時はパッドも自動起動。**本体起動中だけ DSI（パッド出力）を OFF** にし、HDMI のみの状態で本体を全画面化してから DSI を戻してパッドを出します（`TCR_KIOSK_BLANK_PAD=1`）。  
-パッド起動後はポインタを本体へ戻さず DSI 側で定着させます（戻すとパッドが HDMI に吸われるため）。  
-`sudo apt install -y wlr-randr xdotool wmctrl` 推奨。`install.sh` は proxy を restart し `/health` も確認します。
+2枚時はパッドも自動起動。配置は **v0.18.22（正しく表示できた方式）に戻しています**:
+
+- HDMI＝本体 / DSI＝パッドを固定
+- 2画面時は Chromium を `ozone=x11` にし、`xdotool`／`wmctrl` でウィンドウをピン留め
+- DSI の一時 OFF（blank）は使わない（パッドがメインに吸われる原因だったため）
+
+`sudo apt install -y xdotool wmctrl` 推奨。`install.sh` は proxy を restart し `/health` も確認します。
 
 ```bash
 # Pi（HDMI＝本体 / DSI＝パッド）
@@ -135,18 +139,17 @@ TCR_KIOSK_SWAP=1 bash scripts/pi-autostart/install.sh
 #### 白画面／配置ずれ／proxy 未接続のとき
 
 ```bash
-sudo apt install -y wlr-randr xdotool wmctrl
+sudo apt install -y xdotool wmctrl
 pkill -f chromium || true
 # プロファイル消去は設定（宅内API URL）も消える。必要なときだけ
 # rm -rf ~/.config/toy-cash-register/chromium-kiosk ~/.config/toy-cash-register/chromium-pad
 cd ~/toy-cash-register
 git pull
-TCR_KIOSK_BLANK_PAD=1 TCR_KIOSK_SET_PRIMARY=1 TCR_KIOSK_OZONE=auto \
-  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
+TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
   bash scripts/pi-autostart/install.sh
 # proxy: curl -s http://127.0.0.1:8787/health
-# 配置ログ: ~/.config/toy-cash-register/kiosk.log（off DSI → 本体 → on DSI → pad）
-# 管理メニューで「起動確認」も可（プロファイル消したあとは特に）
+# ログに "ozone forced to x11" が出ること: ~/.config/toy-cash-register/kiosk.log
+# 管理メニューで「起動確認」も可
 ```
 
 #### 「Unlock keyring」が出るとき
