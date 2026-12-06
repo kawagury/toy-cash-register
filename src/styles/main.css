@@ -2110,6 +2110,13 @@ button.choice.choice-btn strong {
   grid-column: 1 / -1;
 }
 
+.thanks-continue-actions {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 22rem);
+  margin: 0.25rem auto 0;
+}
+
 .phone-cash-numpad {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
