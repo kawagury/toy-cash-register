@@ -37,6 +37,12 @@ import {
   type PaymentRecord,
 } from "./lib/history";
 import {
+  CameraScanError,
+  isCameraScanEnvironmentOk,
+  startCameraScan,
+  type CameraScanHandle,
+} from "./lib/cameraScan";
+import {
   INPUT_MODE_PREFERENCES,
   isInputModePreference,
   resolveInputMode,
@@ -243,6 +249,10 @@ let padWindowRef: Window | null = null;
 let navIndex = 0;
 /** 画面遷移検知用。変わったらハイライトを先頭へ */
 let navScreenKey = "";
+/** 本体カメラ読取（#app 外オーバーレイ。render で video を潰さない） */
+let cameraHandle: CameraScanHandle | null = null;
+let cameraAbort: AbortController | null = null;
+let cameraOverlayEl: HTMLDivElement | null = null;
 
 function withSound(fn: () => void): void {
   if (state.settings.soundEnabled) fn();
@@ -1190,12 +1200,183 @@ function persistInputModePreference(raw: string): void {
   if (state.settings.inputModePreference === raw) return;
   state.settings = { ...state.settings, inputModePreference: raw };
   saveSettings(state.settings);
+  // PC 固定や自動でスマホを外したらカメラを閉じる
+  if (!isPhoneInputMode()) {
+    closeCameraOverlay();
+  }
   const resolved = resolvedInputModeLabel(currentInputMode());
   state.statusNote =
     raw === "auto"
       ? `入力モードを自動にしました（いま ${resolved}）`
       : `入力モードを ${resolved} に固定しました`;
   render();
+}
+
+/** スマホモードかつ「こちらが読む」画面でカメラボタンを出す */
+function canShowCameraScanButton(): boolean {
+  if (!isPhoneInputMode()) return false;
+  if (isAdminScreen()) return false;
+  const id = state.screen.id;
+  if (id === "thanks" || id === "staff-call") return false;
+  if (id === "confirm-abort" || id === "confirm-shutdown" || id === "confirm-clear") {
+    return false;
+  }
+  if (id === "cashless") {
+    return state.screen.mode === "cpm" && state.screen.phase === "ready";
+  }
+  if (id === "cash") {
+    return state.screen.change === null;
+  }
+  // idle / member / register / error / pay-select / cashless-select / remove-line など
+  return true;
+}
+
+function stopCameraSession(): void {
+  try {
+    cameraAbort?.abort();
+  } catch {
+    /* ignore */
+  }
+  cameraAbort = null;
+  try {
+    cameraHandle?.stop();
+  } catch {
+    /* ignore */
+  }
+  cameraHandle = null;
+}
+
+function closeCameraOverlay(): void {
+  stopCameraSession();
+  if (cameraOverlayEl) {
+    cameraOverlayEl.remove();
+    cameraOverlayEl = null;
+  }
+}
+
+function cameraErrorHtml(err: unknown): string {
+  if (err instanceof CameraScanError) {
+    if (err.kind === "insecure") {
+      return `カメラは <strong>HTTPS</strong>（または localhost）でのみ${rb("使", "つか")}えます。GitHub Pages などで開いてください。`;
+    }
+    if (err.kind === "permission") {
+      return `${R.cameraKyoka()}が${rb("必要", "ひつよう")}です。ブラウザの${R.settei()}でカメラを${rb("許可", "きょか")}して、もう${R.ichido()}${R.saiko()}してください。`;
+    }
+    if (err.kind === "device") {
+      return `${rb("使", "つか")}えるカメラが${rb("見", "み")}つかりませんでした。`;
+    }
+    if (err.kind === "unsupported") {
+      return `このブラウザではカメラ${R.yomitori()}に${rb("対応", "たいおう")}していません。`;
+    }
+  }
+  return `カメラを${rb("開", "ひら")}けませんでした。時間をおいて${R.saiko()}してください。`;
+}
+
+function renderCameraOverlayShell(bodyHtml: string): void {
+  if (!cameraOverlayEl) {
+    cameraOverlayEl = document.createElement("div");
+    cameraOverlayEl.id = "tcr-camera-overlay";
+    cameraOverlayEl.className = "camera-scan-overlay";
+    document.body.appendChild(cameraOverlayEl);
+  }
+  cameraOverlayEl.innerHTML = `
+    <div class="camera-scan-panel" role="dialog" aria-modal="true" aria-labelledby="camera-scan-title">
+      <header class="camera-scan-header">
+        <h2 id="camera-scan-title">${R.barcodeCameraYomu()}</h2>
+        <button type="button" class="btn camera-scan-close" id="btn-camera-close" data-nav-skip>${R.tojiru()}</button>
+      </header>
+      ${bodyHtml}
+      <p class="camera-scan-note lead muted">${R.kyaku()}${R.gawa()}の「${R.cameraYomitori()}」とは${rb("別", "べつ")}です。レジのカメラで商品バーコードや${R.sousa()}コードを${R.yomitori()}ります。</p>
+    </div>
+  `;
+  cameraOverlayEl.querySelector("#btn-camera-close")?.addEventListener("click", () => {
+    void unlockAudio();
+    closeCameraOverlay();
+  });
+}
+
+async function openCameraScanOverlay(): Promise<void> {
+  void unlockAudio();
+  if (!isPhoneInputMode()) {
+    state.statusNote = "カメラ読取はスマホモード向けです（入力モードを切替）";
+    render();
+    return;
+  }
+
+  const env = isCameraScanEnvironmentOk();
+  if (!env.ok) {
+    renderCameraOverlayShell(`
+      <p class="camera-scan-error">${cameraErrorHtml(new CameraScanError(env.kind, env.message))}</p>
+      <div class="camera-scan-actions">
+        <button type="button" class="btn primary" id="btn-camera-retry">${R.saiko()}</button>
+      </div>
+    `);
+    cameraOverlayEl
+      ?.querySelector("#btn-camera-retry")
+      ?.addEventListener("click", () => {
+        void openCameraScanOverlay();
+      });
+    return;
+  }
+
+  stopCameraSession();
+  renderCameraOverlayShell(`
+    <div class="camera-scan-stage">
+      <video class="camera-scan-video" id="camera-scan-video" playsinline muted autoplay></video>
+      <div class="camera-scan-frame" aria-hidden="true"></div>
+      <p class="camera-scan-status" id="camera-scan-status">${R.yomitori()}準備中…</p>
+    </div>
+  `);
+
+  const video = cameraOverlayEl?.querySelector<HTMLVideoElement>(
+    "#camera-scan-video",
+  );
+  const statusEl = cameraOverlayEl?.querySelector<HTMLElement>(
+    "#camera-scan-status",
+  );
+  if (!video) return;
+
+  cameraAbort = new AbortController();
+  try {
+    cameraHandle = await startCameraScan(
+      video,
+      (text) => {
+        closeCameraOverlay();
+        withSound(playSuccess);
+        state.statusNote = `カメラで${text.length}文字を読み取りました`;
+        onScanLine(text);
+      },
+      { signal: cameraAbort.signal },
+    );
+    if (statusEl) {
+      statusEl.textContent = "";
+      statusEl.innerHTML = `バーコードを枠に${rb("合", "あ")}わせてください`;
+    }
+  } catch (err) {
+    stopCameraSession();
+    renderCameraOverlayShell(`
+      <p class="camera-scan-error">${cameraErrorHtml(err)}</p>
+      <div class="camera-scan-actions">
+        <button type="button" class="btn primary" id="btn-camera-retry">${R.saiko()}</button>
+      </div>
+    `);
+    cameraOverlayEl
+      ?.querySelector("#btn-camera-retry")
+      ?.addEventListener("click", () => {
+        void openCameraScanOverlay();
+      });
+  }
+}
+
+function renderCameraScanButton(): string {
+  if (!canShowCameraScanButton()) return "";
+  return `<button type="button" class="btn camera-scan-open-btn" id="btn-camera-open" data-nav="camera-open">${R.barcodeCameraYomu()}</button>`;
+}
+
+function wireCameraScanButton(): void {
+  root.querySelector("#btn-camera-open")?.addEventListener("click", () => {
+    void openCameraScanOverlay();
+  });
 }
 
 function wireInputModeControls(): void {
@@ -1957,6 +2138,10 @@ function onKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     // OS のキーリピートで「戻る」直後に取消が走らないようにする
     if (e.repeat) return;
+    if (cameraOverlayEl) {
+      closeCameraOverlay();
+      return;
+    }
     dispatchCommand("UNDO");
     return;
   }
@@ -2233,7 +2418,7 @@ function renderSettingsTab(): string {
           ).join("")}
         </select>
       </label>
-      <p class="lead muted settings-hint">自動: 画面幅とタッチ能力で判定（いま <strong>${escapeHtml(resolvedInputModeLabel(resolveInputMode(st.inputModePreference)))}</strong>）。PC: USBスキャナ＋キーボード／操作パッド。スマホ: 本体タップ（パッドなし・カメラ読取は次バージョン）。フッタからも切替できます。</p>
+      <p class="lead muted settings-hint">自動: 画面幅とタッチ能力で判定（いま <strong>${escapeHtml(resolvedInputModeLabel(resolveInputMode(st.inputModePreference)))}</strong>）。PC: USBスキャナ＋キーボード／操作パッド。スマホ: 本体カメラでバーコード読取＋タップ（パッドなし。キャッシュレスの「カメラで読み取り」＝客側読取とは別）。フッタからも切替できます。</p>
       <label>レジ袋の単価（円）
         <input type="number" name="bagprice" min="0" max="999" step="1" value="${escapeAttr(String(st.bagPriceYen))}" />
       </label>
@@ -2553,10 +2738,12 @@ function renderWelcome(): void {
 
   const chrome =
     s.id === "thanks" ? "" : renderSessionChrome();
+  const cameraBtn = renderCameraScanButton();
   root.innerHTML = `
     <div class="${shellClass}">
       ${chrome}
       ${body}
+      ${cameraBtn ? `<div class="welcome-camera-actions">${cameraBtn}</div>` : ""}
       <footer class="app-footer">
         ${renderInputModeControl({ id: "input-mode-footer", compact: true })}
         ${renderPadOpenControl()}
@@ -2570,6 +2757,7 @@ function renderWelcome(): void {
   if (hiddenInput && scanDraft) hiddenInput.value = scanDraft;
   wireWelcomeUi();
   wireSessionChrome();
+  wireCameraScanButton();
   wirePadOpenUi();
   wireInputModeControls();
   syncNavHighlight();
@@ -2684,10 +2872,15 @@ function renderOverlay(): string {
     if (s.mode === "cpm") {
       // UI: スマホ画面を読み取り（スキャナで客のコード）
       if (s.phase === "ready") {
+        const cam = isPhoneInputMode()
+          ? `<div class="camera-inline-actions">${renderCameraScanButton()}</div>
+          <p class="lead muted">USBスキャナの${rb("代", "か")}わりに、レジのカメラでも${R.yomitori()}れます（${R.kyaku()}${R.gawa()}の「${R.cameraYomitori()}」とは${rb("別", "べつ")}）。</p>`
+          : "";
         return `<div class="overlay overlay-center"><div class="panel panel-center">
           <h2>${R.sumahoGamenYomitori()}</h2>
           <p class="lead">${R.kyaku()}のスマホ${R.gamen()}の${R.shiharai()}コードをスキャナで${R.yomitori()}ってください</p>
           <p class="big muted">${R.scanMachi()}</p>
+          ${cam}
           <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
           <p class="lead muted">デモ用: <code>TCR:CMD:PAY:CPM:OK</code>（印刷シートの「スマホ決済コード」）</p>
           <p class="lead">Esc で${R.modoru()}</p>
@@ -2857,7 +3050,11 @@ function render(): void {
                 <span>JAN ${escapeHtml(product.jan)}</span>
                 ${product.provisional ? `<span class="badge">${R.kariShouhin()}</span>` : ""}
               </div>`
-            : `<div class="product-meta"><span>バーコードスキャナまたはキーボードで${R.nyuuryoku()}</span></div>`
+            : `<div class="product-meta"><span>${
+                isPhoneInputMode()
+                  ? `${R.barcodeCameraYomu()}か、${R.sousa()}コードで${R.nyuuryoku()}`
+                  : `バーコードスキャナまたはキーボードで${R.nyuuryoku()}`
+              }</span></div>`
         }
         ${
           state.memberId
@@ -2873,6 +3070,7 @@ function render(): void {
       <section class="lines" aria-label="商品リスト">${renderLines()}</section>
       <div class="register-bottom">
         <div class="register-checkout-actions">
+          ${renderCameraScanButton()}
           <button type="button" class="btn primary checkout-btn" id="btn-checkout" data-nav="checkout" ${itemCount === 0 ? "disabled" : ""}>お${R.kaikei()}</button>
         </div>
         <div class="hintbar">
@@ -2902,6 +3100,7 @@ function render(): void {
   updateScanBufferUi();
   wireSessionChrome();
   wireCheckoutUi();
+  wireCameraScanButton();
   wirePadOpenUi();
   wireInputModeControls();
   wireAbortConfirmUi();
@@ -3108,6 +3307,7 @@ function wireAdminUi(): void {
         ev?.target instanceof HTMLElement &&
         ev.target.id === "settings-input-mode";
       if (modeChanged && fromInputMode) {
+        if (!isPhoneInputMode()) closeCameraOverlay();
         const resolved = resolvedInputModeLabel(currentInputMode());
         state.statusNote =
           inputModePreference === "auto"
