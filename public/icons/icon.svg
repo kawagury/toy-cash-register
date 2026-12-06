@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ToyCashRegister">
+  <!-- 本リポジトリ用のオリジナル図形。第三者商標・キャラクターは含まない。 -->
+  <rect width="512" height="512" rx="96" fill="#0f4435"/>
+  <!-- レジ本体 -->
+  <rect x="96" y="168" width="230" height="210" rx="28" fill="#b7f5d4"/>
+  <rect x="118" y="192" width="120" height="56" rx="12" fill="#0f4435"/>
+  <rect x="118" y="266" width="186" height="28" rx="8" fill="#1f7a5e"/>
+  <rect x="118" y="308" width="72" height="18" rx="6" fill="#f0c24b"/>
+  <rect x="96" y="352" width="230" height="46" rx="14" fill="#8fe0bf"/>
+  <circle cx="211" cy="375" r="10" fill="#f0c24b"/>
+  <!-- 表示ポール -->
+  <rect x="148" y="108" width="28" height="70" rx="8" fill="#b7f5d4"/>
+  <rect x="118" y="88" width="88" height="36" rx="10" fill="#b7f5d4"/>
+  <!-- スキャナ -->
+  <path d="M340 210 h70 a18 18 0 0 1 18 18 v36 a18 18 0 0 1-18 18 h-40 l-30 48 h-28 z" fill="#b7f5d4"/>
+  <path d="M400 228 l70 28 -70 28 z" fill="#d8ffe9" opacity="0.9"/>
+  <path d="M430 242 l28 10 -28 10" stroke="#0f4435" stroke-width="6" fill="none" stroke-linecap="round"/>
+</svg>
