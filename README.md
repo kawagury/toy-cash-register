@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.18.29**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.18.30**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -161,7 +161,7 @@ TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
 
 | やり方 | 操作 |
 | --- | --- |
-| 操作コード | `TCR:CMD:SHUTDOWN`（確認ダイアログ→はい／いいえ。localhost proxy 必須） |
+| 操作コード | `TCR:CMD:SHUTDOWN`（確認ダイアログ。Enter／再読取ではい・Esc でいいえ。localhost proxy 必須） |
 | 管理メニュー | 「キオスクを閉じる」「シャットダウン」（`,` で管理へ。localhost proxy 必須） |
 | キーボード | `Alt`+`F4`（フォーカス中のキオスクを閉じる。dual なら本体とパッドそれぞれ） |
 | ターミナル／SSH | `pkill -f chromium`（本体＋パッドまとめて終了） |
@@ -189,7 +189,7 @@ TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
 | `S` | `TCR:CMD:SOUND` | 効果音 ON/OFF |
 | `,` | `TCR:CMD:SETTINGS` | 管理メニュー（セルフレジでは店員アシスト解除にもなる） |
 | `X` | `TCR:CMD:ABORT` | 中断（確認ダイアログ→はい／いいえ） |
-| （コード） | `TCR:CMD:SHUTDOWN` | シャットダウン（確認ダイアログ→はい／いいえ。localhost proxy 必須） |
+| （コード） | `TCR:CMD:SHUTDOWN` | シャットダウン（確認→Enter／再読取ではい・Esc でいいえ。localhost proxy 必須） |
 | `H` | `TCR:CMD:STAFF:CALL` | 店員を呼ぶ（セルフレジ時のみ） |
 | （店員） | `TCR:CMD:STAFF:ACK` | 店員呼出の解除（以降、行選択取消・クリア可） |
 | `0`–`9` | `TCR:CMD:DIGIT:0` … `9` | お預かり数字 |
@@ -336,7 +336,7 @@ API:
 
 1. レジ画面で `,` → 設定
 2. **ローカルプロキシ** セクションの短縮手順・ZIP／clone・起動コマンドを参照（コピーボタンあり）
-3. プロキシ起動後、**起動確認（/health）** を押す  
+3. プロキシ起動後、**起動確認（/health）** を押す（表示は実疎通結果のみ。ブラウザキャッシュは使わない）  
    - 成功時: 宅内API URL を確認先（既定 `http://127.0.0.1:8787/`）へ保存し、**外部DB補助** を ON
    - 手動でも可: **既定URLを保存して補助ON**、または URL を直接入力
 4. 別マシン／Pi → 保護者 PC のプロキシ: `http://192.168.1.10:8787/` など（末尾 `/` ありでもなしでも可。プロキシは `--host 0.0.0.0`）
