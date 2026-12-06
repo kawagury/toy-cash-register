@@ -1422,6 +1422,23 @@ button.choice.choice-btn strong {
   color: var(--ink-soft);
 }
 
+/* シャットダウン確認の要求中／失敗はダイアログ内で目立たせる */
+.shutdown-confirm-msg {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid rgba(181, 71, 31, 0.28);
+  border-radius: calc(var(--radius) - 0.15rem);
+  padding: 0.65rem 0.75rem;
+  line-height: 1.55;
+}
+
+.idle-status-note {
+  margin: 0.35rem 0 0;
+  text-align: center;
+  font-weight: 700;
+  color: var(--warn);
+}
+
 .error-panel {
   background: var(--warn-bg);
   border-color: rgba(181, 71, 31, 0.35);

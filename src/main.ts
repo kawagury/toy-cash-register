@@ -130,8 +130,16 @@ type Screen =
   /** 店員解除後: カート行から1点取消する選択画面 */
   | { id: "remove-line" }
   | { id: "confirm-abort"; resume: Screen }
-  /** シャットダウン確認（操作コード TCR:CMD:SHUTDOWN） */
-  | { id: "confirm-shutdown"; resume: Screen }
+  /**
+   * シャットダウン確認（操作コード TCR:CMD:SHUTDOWN）
+   * message: 要求中／失敗をダイアログ内に出す（背面の statusNote だけだと見えない）
+   */
+  | {
+      id: "confirm-shutdown";
+      resume: Screen;
+      message?: string;
+      busy?: boolean;
+    }
   | { id: "staff-call"; resume: Screen };
 
 /** ローカルプロキシ /health の画面表示用 */
@@ -933,7 +941,12 @@ function skipPointCardScan(): void {
 /** 待ち受けへ戻る。中断操作では確認ダイアログ（はい／いいえ）を出す。 */
 function requestAbort(): void {
   const screen = state.screen;
-  if (screen.id === "idle") return;
+  if (screen.id === "idle") {
+    // 無反応に見えないよう案内する（待ち受けでは中断する会計がない）
+    state.statusNote = "待ち受け中は中断できません（シャットダウンは TCR:CMD:SHUTDOWN）";
+    render();
+    return;
+  }
   if (screen.id === "thanks") {
     goIdle();
     return;
@@ -997,22 +1010,50 @@ function cancelShutdownConfirm(): void {
   focusScan();
 }
 
+/** プロキシ未起動時の Failed to fetch などを子供／保護者向けに短くする */
+function formatShutdownError(raw: string | undefined): string {
+  const msg = (raw ?? "不明").trim();
+  if (/failed to fetch|networkerror|load failed|abort/i.test(msg)) {
+    return "プロキシに接続できません（localhost:8787）。管理メニューで起動確認してください";
+  }
+  return msg;
+}
+
 async function executeShutdownFromUi(): Promise<void> {
+  if (state.screen.id !== "confirm-shutdown") return;
+  if (state.screen.busy) return;
+  const resume = state.screen.resume;
   const base = state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL;
   state.statusNote = "シャットダウンを要求しています…";
+  state.screen = {
+    id: "confirm-shutdown",
+    resume,
+    busy: true,
+    message: "シャットダウンを要求しています…",
+  };
   render();
   const result = await postSystemControl("shutdown", base);
+  if (state.screen.id !== "confirm-shutdown") return;
   if (!result.ok) {
-    state.statusNote = `シャットダウンできませんでした: ${result.error ?? "不明"}`;
-    if (state.screen.id === "confirm-shutdown") {
-      // 失敗時は確認画面に残す
-      render();
-      return;
-    }
+    const detail = formatShutdownError(result.error);
+    state.statusNote = `シャットダウンできませんでした: ${detail}`;
+    state.screen = {
+      id: "confirm-shutdown",
+      resume,
+      busy: false,
+      message: `できませんでした: ${detail}`,
+    };
+    withSound(playError);
     render();
     return;
   }
   state.statusNote = "シャットダウンを要求しました…";
+  state.screen = {
+    id: "confirm-shutdown",
+    resume,
+    busy: true,
+    message: "シャットダウンを要求しました。電源が切れるまでお待ちください…",
+  };
   render();
 }
 
@@ -2368,6 +2409,11 @@ function renderWelcome(): void {
           <button type="button" class="btn start-btn start-btn-bag" id="btn-start-bag" data-nav="start-bag"><span class="start-btn-label">${R.rejiBukuroKounyu()}</span></button>
           <button type="button" class="btn primary start-btn start-btn-mybag" id="btn-start-mybag" data-nav="start-mybag"><span class="start-btn-label">${R.maiBagSet()}</span></button>
         </div>
+        ${
+          state.statusNote && state.statusNote !== guide.statusNote
+            ? `<p class="lead idle-status-note" role="status">${escapeHtml(state.statusNote)}</p>`
+            : ""
+        }
         <p class="lead muted idle-hint">キー <kbd>Enter</kbd> · ${R.sousa()}コード <code>TCR:CMD:START</code>（どちらも${R.kaishi()}）</p>
       </div>`;
   } else if (s.id === "member-ask") {
@@ -2643,14 +2689,19 @@ function renderOverlay(): string {
   }
 
   if (s.id === "confirm-shutdown") {
-    return `<div class="overlay"><div class="panel">
+    const msg = s.message?.trim()
+      ? `<p class="status-msg shutdown-confirm-msg" role="status" aria-live="assertive">${escapeHtml(s.message)}</p>`
+      : `<p class="lead">${R.shutdown()}します。もういちど「はい」で${R.kakutei()}。</p>`;
+    const busyAttr = s.busy ? " disabled aria-busy=\"true\"" : "";
+    return `<div class="overlay overlay-center"><div class="panel panel-center">
       <h2>${R.dengen()}を${R.kiru()}か？</h2>
-      <p class="lead">${R.shutdown()}します。もういちど「はい」で${R.kakutei()}。</p>
+      ${msg}
       <div class="welcome-actions">
-        <button type="button" class="btn danger" id="btn-shutdown-confirm" data-nav="shutdown-yes">はい</button>
-        <button type="button" class="btn" id="btn-shutdown-cancel" data-nav="shutdown-no">いいえ</button>
+        <button type="button" class="btn danger" id="btn-shutdown-confirm" data-nav="shutdown-yes"${busyAttr}>はい</button>
+        <button type="button" class="btn" id="btn-shutdown-cancel" data-nav="shutdown-no"${s.busy ? " disabled" : ""}>いいえ</button>
       </div>
       <p class="lead muted">Enter / ${R.sousa()}コード <code>TCR:CMD:SHUTDOWN</code> ではい · Esc でいいえ</p>
+      <p class="lead muted">待ち受け（TOP）からも同じ確認へ進めます。電源オフには localhost プロキシが必要です。</p>
     </div></div>`;
   }
 
@@ -3036,7 +3087,10 @@ function applyLocalProxySettings(url: string): void {
   saveSettings(state.settings);
 }
 
-/** リロード時、既に起動中の宅内プロキシへ自動接続を試みる（health＋lookup） */
+/**
+ * リロード時、既に起動中の宅内プロキシへ自動接続を試みる（health＋lookup）。
+ * 初回は短く試し、失敗時は背面リトライ（Pi で proxy が後から上がるケース）。
+ */
 async function tryAutoConnectProxy(): Promise<void> {
   const hadUrl = Boolean(state.settings.apiBaseUrl.trim());
   // 確認中は前回の成功表示を残さない（キャッシュ／楽観の誤表示を防ぐ）
@@ -3049,7 +3103,16 @@ async function tryAutoConnectProxy(): Promise<void> {
     lookup: null,
     error: null,
   };
-  const result = await checkProxyHealth(state.settings.apiBaseUrl);
+
+  let result = await checkProxyHealth(state.settings.apiBaseUrl);
+  // 起動レースの大半は数百 ms で拾える。長くブロックして白画面を延ばさない。
+  if (!result.ok) {
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 800);
+    });
+    result = await checkProxyHealth(state.settings.apiBaseUrl);
+  }
+
   const checkedAt = new Date().toISOString();
   if (!result.ok) {
     state.proxyHealth = {
@@ -3061,7 +3124,9 @@ async function tryAutoConnectProxy(): Promise<void> {
       lookup: result.lookup === false ? false : null,
       error: result.error ?? "接続できませんでした",
     };
-    // 起動時の失敗は静かに（管理画面の手動確認用に状態だけ残す）
+    // 起動時の失敗は静かに（管理画面の手動確認用に状態だけ残す）。
+    // 後から proxy が上がった場合に備え、背面で再試行する。
+    scheduleProxyReconnect();
     return;
   }
   applyLocalProxySettings(result.checkedUrl);
@@ -3083,6 +3148,52 @@ async function tryAutoConnectProxy(): Promise<void> {
     state.statusNote =
       "プロキシ接続中（Yahoo Client ID 未設定のため JAN 照会が失敗しやすいです）";
   }
+}
+
+/** 起動時に失敗したあとも、proxy 遅延起動に合わせて数回だけ再接続を試す */
+let proxyReconnectTimer: number | null = null;
+let proxyReconnectAttempts = 0;
+const PROXY_RECONNECT_DELAYS_MS = [1000, 2000, 3000, 5000, 5000, 8000];
+
+function scheduleProxyReconnect(): void {
+  if (proxyReconnectTimer != null) return;
+  if (proxyReconnectAttempts >= PROXY_RECONNECT_DELAYS_MS.length) return;
+  const delay = PROXY_RECONNECT_DELAYS_MS[proxyReconnectAttempts]!;
+  proxyReconnectTimer = window.setTimeout(() => {
+    proxyReconnectTimer = null;
+    void (async () => {
+      if (state.proxyHealth.status === "ok") return;
+      proxyReconnectAttempts += 1;
+      const result = await checkProxyHealth(state.settings.apiBaseUrl);
+      if (!result.ok) {
+        scheduleProxyReconnect();
+        return;
+      }
+      applyLocalProxySettings(result.checkedUrl);
+      const certifi =
+        typeof result.certifi === "boolean" ? result.certifi : null;
+      state.proxyHealth = {
+        status: "ok",
+        checkedAt: new Date().toISOString(),
+        checkedUrl: result.checkedUrl,
+        yahoo: Boolean(result.yahoo),
+        certifi,
+        lookup: result.lookup === true,
+        error: null,
+      };
+      state.statusNote = result.yahoo
+        ? "宅内プロキシに接続しました（遅延起動）"
+        : "宅内プロキシに接続（Yahoo Client ID 未設定のため照会は弱いことがあります）";
+      // 待ち受け／管理／スキャンなら接続表示を更新
+      if (
+        state.screen.id === "idle" ||
+        state.screen.id === "admin" ||
+        state.screen.id === "register"
+      ) {
+        render();
+      }
+    })();
+  }, delay);
 }
 
 function wireProxyGuideUi(): void {
