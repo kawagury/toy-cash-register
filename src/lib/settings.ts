@@ -1,4 +1,8 @@
 import {
+  isInputModePreference,
+  type InputModePreference,
+} from "./inputMode";
+import {
   detectProxyTargetOs,
   isProxyTargetOs,
   type ProxyTargetOs,
@@ -21,6 +25,11 @@ export interface AppSettings {
   yahooClientIdForProxy: string;
   /** 起動コマンドの対象 OS（Windows / Mac / Linux / Raspberry Pi OS） */
   proxyStartOs: ProxyTargetOs;
+  /**
+   * 入力モード希望: auto=幅／タッチで判定、pc=USBスキャナ＋パッド、phone=本体タップ（パッドなし）。
+   * 解決後モードは resolveInputMode() を使う。
+   */
+  inputModePreference: InputModePreference;
 }
 
 /** レジ袋のデモ用 JAN（実店舗コードではない内部キー） */
@@ -38,6 +47,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   yahooClientIdForProxy: "",
   // 起動時に detectProxyTargetOs() で上書き（ここは型用の仮）
   proxyStartOs: "windows",
+  /** 既定は自動（デスクトップ／Pi は PC 側に倒れる） */
+  inputModePreference: "auto",
 };
 
 /** 管理設定の袋単価を安全な整数円に正規化（0〜999） */
@@ -93,6 +104,9 @@ export function loadSettings(): AppSettings {
     merged.proxyStartOs = isProxyTargetOs(parsed.proxyStartOs)
       ? parsed.proxyStartOs
       : detectProxyTargetOs();
+    merged.inputModePreference = isInputModePreference(parsed.inputModePreference)
+      ? parsed.inputModePreference
+      : DEFAULT_SETTINGS.inputModePreference;
     return merged;
   } catch {
     return withDetectedOsDefaults();
