@@ -552,6 +552,16 @@ function handleEnterAction(): void {
     dismissError();
     return;
   }
+  // 確認ダイアログは文言どおり Enter=はい。
+  // ハイライト既定が「いいえ」のため activateHighlighted すると
+  // スキャナ末尾 Enter で即キャンセルされ、遷移しないように見える。
+  if (
+    state.screen.id === "confirm-shutdown" ||
+    state.screen.id === "confirm-abort"
+  ) {
+    dispatchCommand("CONFIRM");
+    return;
+  }
   if (activateHighlighted()) return;
   if (
     state.screen.id === "idle" ||
@@ -559,8 +569,6 @@ function handleEnterAction(): void {
     state.screen.id === "cash" ||
     state.screen.id === "confirm-clear" ||
     state.screen.id === "remove-line" ||
-    state.screen.id === "confirm-abort" ||
-    state.screen.id === "confirm-shutdown" ||
     state.screen.id === "staff-call" ||
     (state.screen.id === "cashless" &&
       state.screen.mode === "mpm" &&
@@ -572,7 +580,8 @@ function handleEnterAction(): void {
 
 /** スキャナ由来の操作コードを処理したあと、続く Enter を短時間無視する */
 function noteCommandConsumedFromScan(): void {
-  ignoreScanEnterUntil = performance.now() + 450;
+  // HID スキャナによっては末尾 Enter が 450ms 超で届き、確認ダイアログを誤作動させる
+  ignoreScanEnterUntil = performance.now() + 1200;
 }
 
 /** パッド操作後に本体ウィンドウ＋スキャナ入力へフォーカスを戻す */
@@ -1286,10 +1295,13 @@ function handleProductScan(raw: string): void {
         state.settings.apiBaseUrl.trim() &&
         state.lastProduct?.jan === result.normalized
       ) {
-        const yahooOff = state.proxyHealth.yahoo === false;
+        const proxyOk = state.proxyHealth.status === "ok";
+        const yahooOff = proxyOk && state.proxyHealth.yahoo === false;
         state.statusNote = yahooOff
           ? "商品情報を取得できませんでした（プロキシは接続中・Yahoo Client ID 未設定の可能性）"
-          : "商品情報を取得できませんでした（プロキシ照会または外部DB）";
+          : proxyOk
+            ? "商品情報を取得できませんでした（プロキシ照会または外部DB）"
+            : "商品情報を取得できませんでした（プロキシ未接続または外部DB）";
         if (state.screen.id !== "error") render();
       }
       return;
@@ -3024,9 +3036,14 @@ function applyLocalProxySettings(url: string): void {
 /** リロード時、既に起動中の宅内プロキシへ自動接続を試みる（health＋lookup） */
 async function tryAutoConnectProxy(): Promise<void> {
   const hadUrl = Boolean(state.settings.apiBaseUrl.trim());
+  // 確認中は前回の成功表示を残さない（キャッシュ／楽観の誤表示を防ぐ）
   state.proxyHealth = {
-    ...state.proxyHealth,
     status: "checking",
+    checkedAt: null,
+    checkedUrl: null,
+    yahoo: null,
+    certifi: null,
+    lookup: null,
     error: null,
   };
   const result = await checkProxyHealth(state.settings.apiBaseUrl);
@@ -3052,7 +3069,7 @@ async function tryAutoConnectProxy(): Promise<void> {
     checkedUrl: result.checkedUrl,
     yahoo: Boolean(result.yahoo),
     certifi,
-    lookup: true,
+    lookup: result.lookup === true,
     error: null,
   };
   if (!hadUrl) {
@@ -3197,9 +3214,14 @@ function wireProxyGuideUi(): void {
   root.querySelector("#btn-proxy-health")?.addEventListener("click", () => {
     void (async () => {
       state.proxyGuideMessage = "";
+      // 確認中に前回の「接続成功」バッジ／詳細を残さない
       state.proxyHealth = {
-        ...state.proxyHealth,
         status: "checking",
+        checkedAt: null,
+        checkedUrl: null,
+        yahoo: null,
+        certifi: null,
+        lookup: null,
         error: null,
       };
       render();
@@ -3215,7 +3237,7 @@ function wireProxyGuideUi(): void {
           checkedUrl: result.checkedUrl,
           yahoo: Boolean(result.yahoo),
           certifi,
-          lookup: true,
+          lookup: result.lookup === true,
           error: null,
         };
         if (!result.yahoo) {
