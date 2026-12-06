@@ -2166,19 +2166,31 @@ function startCpmPay(): void {
 async function startMpmPay(): Promise<void> {
   checkoutEpoch += 1;
   const payload = `TCR:PAY:DEMO:${Date.now()}`;
-  const qrDataUrl = await QRCode.toDataURL(payload, {
-    errorCorrectionLevel: "M",
-    margin: 1,
-    width: 512,
-    color: { dark: "#0f4435", light: "#ffffff" },
-  });
-  state.statusNote = "画面のコードをお客のカメラで読み取ってもらってください";
-  setScreen({
-    id: "cashless",
-    mode: "mpm",
-    phase: "ready",
-    qrDataUrl,
-  });
+  try {
+    const qrDataUrl = await QRCode.toDataURL(payload, {
+      errorCorrectionLevel: "M",
+      margin: 1,
+      width: 512,
+      color: { dark: "#0f4435", light: "#ffffff" },
+    });
+    state.statusNote = "画面のコードをお客のカメラで読み取ってもらってください";
+    setScreen({
+      id: "cashless",
+      mode: "mpm",
+      phase: "ready",
+      qrDataUrl,
+    });
+  } catch (err) {
+    const detail =
+      err instanceof Error ? err.message : "QR の生成に失敗しました";
+    showNoticeDialog({
+      title: `${R.hyoji()}できませんでした`,
+      message: `カメラ${R.yomitori()}用のコードを${rb("作", "つく")}れませんでした。<br />${escapeHtml(detail)}`,
+      ms: 8_000,
+      resume: { id: "cashless-select" },
+      sound: "error",
+    });
+  }
 }
 
 /** CPM: スキャナで客コード読取済／MPM: 「読み取りました」 */
@@ -2917,19 +2929,31 @@ function renderWelcome(): void {
         <p class="lead muted">キー <kbd>Y</kbd> / <kbd>N</kbd> · ${R.sousa()}コード可</p>
       </div>`;
   } else if (s.id === "member-scan") {
+    const memberHint = isPhoneInputMode()
+      ? `<p class="lead muted">カメラで${R.yomitori()} · 「${R.torikeshi()}」で${R.shouhin()}スキャンへ</p>`
+      : `<p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>`;
     body = `<div class="welcome-panel">
         <h1>${R.pointCard()}をスキャン</h1>
         <p class="lead">カードのバーコードを${R.yomitori()}ってください</p>
         <div class="welcome-actions">
           <button type="button" class="btn" id="btn-member-skip" data-nav="member-skip">${R.torikeshi()}（スキップ）</button>
         </div>
-        <p class="lead muted">Esc で${R.modoru()} · ${R.torikeshi()}で${R.shouhin()}スキャンへ</p>
+        ${memberHint}
       </div>`;
   } else if (s.id === "thanks") {
     const changeBlock =
       s.change !== undefined
         ? `<p class="thanks-change"><span>${R.otsuri()}</span><strong>${formatYen(s.change)}</strong></p>`
         : "";
+    // スマホは Enter／スキャンで進めないため、必ずタップで待受へ戻れるようにする
+    const thanksContinue = `<div class="${phoneConfirmActionsClass()} thanks-continue-actions">
+          <button type="button" class="btn primary" id="btn-thanks-continue" data-nav="thanks-continue">${R.tsugiNoKaikeiHe()}</button>
+        </div>`;
+    const thanksHint = isPhoneInputMode()
+      ? `<p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · ボタンでも${R.susumu()}</p>
+        <p class="lead muted">約15秒で自動的に${R.machiuke()}へ</p>`
+      : `<p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも${R.susumu()}</p>
+        <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>`;
     body = `<div class="welcome-panel thanks-panel viewport-center-panel">
         <div class="thanks-burst" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span>
@@ -2937,8 +2961,8 @@ function renderWelcome(): void {
         <div class="thanks-seal" aria-hidden="true"></div>
         <h1 class="thanks-title">${R.arigatou()}</h1>
         ${changeBlock}
-        <p class="thanks-hint">${R.machiuke()}に${rb("戻", "もど")}ります · スキャンでも${R.susumu()}</p>
-        <p class="lead muted">Enter / ${R.sousa()}コードでも${R.machiuke()}へ</p>
+        ${thanksContinue}
+        ${thanksHint}
       </div>`;
   } else if (s.id === "staff-call") {
     body = `<div class="welcome-panel staff-call-panel">
@@ -3004,6 +3028,10 @@ function wireWelcomeUi(): void {
   root.querySelector("#btn-member-skip")?.addEventListener("click", () => {
     void unlockAudio();
     skipPointCardScan();
+  });
+  root.querySelector("#btn-thanks-continue")?.addEventListener("click", () => {
+    void unlockAudio();
+    goIdle();
   });
 }
 
@@ -4066,9 +4094,6 @@ async function boot(): Promise<void> {
     focusScan();
   });
 
-  // 先に疎通してから画面へ（接続表示と照会のレースを防ぐ）
-  await tryAutoConnectProxy();
-
   subscribePadKeys({
     onKey: (key) => {
       handlePadKey(key);
@@ -4083,7 +4108,12 @@ async function boot(): Promise<void> {
     proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,
   });
 
+  // 画面を先に出す（スマホで localhost proxy 待ちが数秒〜十数秒固まらないように）
   render();
+  void tryAutoConnectProxy().then(() => {
+    // 待受／管理なら接続表示を反映。会計中は設定だけ更新済みなので再描画しない
+    if (state.screen.id === "idle" || isAdminScreen()) render();
+  });
 }
 
 void boot();
