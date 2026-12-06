@@ -1,7 +1,12 @@
 /**
  * 本体カメラでのバーコード／QR 読取。
- * BarcodeDetector を優先し、無い環境（主に iOS Safari）は @zxing/browser を動的 import。
- * 成功・停止時は必ず MediaStream を止めてバッテリーを守る。
+ *
+ * 方針:
+ * - プレビューは必ず getUserMedia（スタブではない）
+ * - 検出は **ZXing を主経路**（1D JAN が安定）。BarcodeDetector がある環境では
+ *   並行で補助し、先に当たった方を採用する
+ * - 「BarcodeDetector があるが弱い／空振りし続ける」環境で ZXing に落ちない問題を避ける
+ * - 成功・停止時は必ず MediaStream を止める
  */
 
 export type CameraScanErrorKind =
@@ -43,6 +48,7 @@ const DETECTOR_FORMATS = [
   "upc_e",
   "code_128",
   "qr_code",
+  "itf",
 ] as const;
 
 /** getUserMedia が使えるセキュアコンテキストか */
@@ -75,6 +81,31 @@ function getBarcodeDetectorCtor(
   return typeof ctor === "function" ? ctor : null;
 }
 
+/** 実装が弱くても ctor だけある端末があるため、対応フォーマットを確認 */
+async function barcodeDetectorIsUseful(
+  Ctor: BarcodeDetectorCtor,
+): Promise<boolean> {
+  const withFormats = Ctor as BarcodeDetectorCtor & {
+    getSupportedFormats?: () => Promise<string[]>;
+  };
+  if (typeof withFormats.getSupportedFormats !== "function") {
+    // フォーマット一覧が取れない実装は信用せず ZXing 主経路に任せる（補助にも使わない）
+    return false;
+  }
+  try {
+    const formats = await withFormats.getSupportedFormats();
+    const set = new Set(formats.map((f) => f.toLowerCase()));
+    return (
+      set.has("ean_13") ||
+      set.has("code_128") ||
+      set.has("qr_code") ||
+      set.has("ean_8")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function stopStream(stream: MediaStream | null): void {
   if (!stream) return;
   for (const track of stream.getTracks()) {
@@ -88,6 +119,30 @@ function stopStream(stream: MediaStream | null): void {
 
 function normalizeDetectedText(raw: string): string {
   return raw.trim();
+}
+
+function mapGetUserMediaError(err: unknown): CameraScanError {
+  const name = err instanceof DOMException ? err.name : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return new CameraScanError(
+      "permission",
+      "カメラの許可が必要です。ブラウザの設定でカメラを許可して、もう一度試してください。",
+    );
+  }
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    name === "OverconstrainedError"
+  ) {
+    return new CameraScanError(
+      "device",
+      "使えるカメラが見つかりませんでした。",
+    );
+  }
+  return new CameraScanError(
+    "unknown",
+    "カメラを開けませんでした。時間をおいて再度お試しください。",
+  );
 }
 
 /**
@@ -114,6 +169,7 @@ export async function startCameraScan(
   let rafId = 0;
   let timerId = 0;
   let zxingControls: { stop: () => void } | null = null;
+  let emitted = false;
 
   const stop = () => {
     if (stopped) return;
@@ -142,83 +198,113 @@ export async function startCameraScan(
 
   const emit = (raw: string) => {
     const text = normalizeDetectedText(raw);
-    if (!text || stopped) return;
+    if (!text || stopped || emitted) return;
+    emitted = true;
     if (stopOnDetect) stop();
     onDetected(text);
   };
 
-  const mapGetUserMediaError = (err: unknown): CameraScanError => {
-    const name = err instanceof DOMException ? err.name : "";
-    if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-      return new CameraScanError(
-        "permission",
-        "カメラの許可が必要です。ブラウザの設定でカメラを許可して、もう一度試してください。",
-      );
-    }
-    if (
-      name === "NotFoundError" ||
-      name === "DevicesNotFoundError" ||
-      name === "OverconstrainedError"
-    ) {
-      return new CameraScanError(
-        "device",
-        "使えるカメラが見つかりませんでした。",
-      );
-    }
-    return new CameraScanError(
-      "unknown",
-      "カメラを開けませんでした。時間をおいて再度お試しください。",
-    );
-  };
-
   video.setAttribute("playsinline", "true");
+  video.setAttribute("webkit-playsinline", "true");
   video.muted = true;
   video.autoplay = true;
+  // iOS でインライン再生しやすくする
+  (video as HTMLVideoElement & { playsInline?: boolean }).playsInline = true;
 
-  const Detector = getBarcodeDetectorCtor();
-  if (Detector) {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+  } catch (err) {
+    // facingMode 厳格失敗時は制約を緩めて再試行
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: {
-          facingMode: { ideal: "environment" },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
+        video: true,
       });
-    } catch (err) {
-      throw mapGetUserMediaError(err);
+    } catch (err2) {
+      throw mapGetUserMediaError(err2 ?? err);
     }
+  }
 
-    video.srcObject = stream;
-    try {
-      await video.play();
-    } catch {
-      stop();
-      throw new CameraScanError(
-        "unknown",
-        "カメラ映像を再生できませんでした。",
-      );
-    }
+  video.srcObject = stream;
+  try {
+    await video.play();
+  } catch {
+    stop();
+    throw new CameraScanError(
+      "unknown",
+      "カメラ映像を再生できませんでした。",
+    );
+  }
 
+  // --- 主経路: ZXing（1D JAN 向けに安定） ---
+  try {
+    const zxingMod = await import("@zxing/browser");
+    const lib = await import("@zxing/library");
+    const hints = new Map();
+    hints.set(lib.DecodeHintType.POSSIBLE_FORMATS, [
+      lib.BarcodeFormat.EAN_13,
+      lib.BarcodeFormat.EAN_8,
+      lib.BarcodeFormat.UPC_A,
+      lib.BarcodeFormat.UPC_E,
+      lib.BarcodeFormat.CODE_128,
+      lib.BarcodeFormat.QR_CODE,
+      lib.BarcodeFormat.ITF,
+      lib.BarcodeFormat.CODE_39,
+    ]);
+    hints.set(lib.DecodeHintType.TRY_HARDER, true);
+    const reader = new zxingMod.BrowserMultiFormatReader(hints, {
+      delayBetweenScanAttempts: 120,
+      delayBetweenScanSuccess: 800,
+    });
+    // 既存の video+stream を連続デコード（別ストリームを取らない）
+    zxingControls = await reader.decodeFromVideoElement(video, (result) => {
+      if (result) emit(result.getText());
+    });
+  } catch (err) {
+    // ZXing 起動失敗でも BarcodeDetector があれば続行
+    console.warn("[cameraScan] ZXing start failed", err);
+  }
+
+  // --- 補助: 有用な BarcodeDetector があれば canvas 経由で並行検出 ---
+  const Detector = getBarcodeDetectorCtor();
+  const useDetector = Detector ? await barcodeDetectorIsUseful(Detector) : false;
+  if (useDetector && Detector && !stopped) {
     let detector: BarcodeDetectorLike;
     try {
       detector = new Detector({ formats: [...DETECTOR_FORMATS] });
     } catch {
       detector = new Detector();
     }
-
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     let busy = false;
+
     const tick = async () => {
-      if (stopped) return;
+      if (stopped || emitted) return;
       if (
+        ctx &&
         !busy &&
         video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         video.videoWidth > 0
       ) {
         busy = true;
         try {
-          const codes = await detector.detect(video);
+          const w = video.videoWidth;
+          const h = video.videoHeight;
+          // 処理負荷を抑えるため長辺を縮小
+          const maxSide = 960;
+          const scale = Math.min(1, maxSide / Math.max(w, h));
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const codes = await detector.detect(canvas);
           const first = codes.find((c) => c.rawValue && c.rawValue.trim());
           if (first?.rawValue) {
             emit(first.rawValue);
@@ -230,33 +316,23 @@ export async function startCameraScan(
           busy = false;
         }
       }
-      if (!stopped) {
+      if (!stopped && !emitted) {
         timerId = window.setTimeout(() => {
           rafId = requestAnimationFrame(() => {
             void tick();
           });
-        }, 180);
+        }, 160);
       }
     };
     void tick();
-    return { stop };
   }
 
-  // iOS 等: ZXing フォールバック（動的 import。ストリーム管理はライブラリ側）
-  try {
-    const { BrowserMultiFormatReader } = await import("@zxing/browser");
-    const reader = new BrowserMultiFormatReader();
-    zxingControls = await reader.decodeFromVideoDevice(
-      undefined,
-      video,
-      (result) => {
-        if (result) emit(result.getText());
-      },
-    );
-  } catch (err) {
+  if (!zxingControls && !useDetector) {
     stop();
-    if (err instanceof CameraScanError) throw err;
-    throw mapGetUserMediaError(err);
+    throw new CameraScanError(
+      "unsupported",
+      "この端末ではバーコード読取に対応していません。",
+    );
   }
 
   return { stop };
