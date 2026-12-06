@@ -235,7 +235,7 @@ fi
 echo
 echo "2画面（Pi: HDMI＝本体 / DSI＝パッド が典型）:"
 echo "  bash scripts/pi-autostart/install.sh"
-echo "明示例（河口さんの構成）:"
+echo "明示例（Pi: HDMI＝客面 / DSI＝タッチサブ）:"
 echo "  TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \\"
 echo "    bash scripts/pi-autostart/install.sh"
 echo "デュアル配置ツール（必須寄りの推奨）:"
