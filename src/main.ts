@@ -322,10 +322,43 @@ function buildAdminOverlayHtml(settled: boolean): string {
         ? renderHistoryTab()
         : renderSettingsTab();
   const settledClass = settled ? " is-settled" : "";
+  // スマホでは Esc／パッドが使えないため、戻るは常にタップ可能にする（PC でも便利）
   return `<div class="overlay${settledClass}"><div class="panel admin-panel">
-      <h2>管理メニュー</h2>
+      <header class="admin-header">
+        <h2>管理メニュー</h2>
+        <button type="button" class="btn primary" id="btn-admin-back" data-nav="admin-back">${R.modoru()}</button>
+      </header>
       ${body}
     </div></div>`;
+}
+
+/** オーバーレイ内のタップ戻り（Esc 代替。スマホモード専用） */
+function renderPhoneOverlayBack(): string {
+  if (!isPhoneInputMode()) return "";
+  return `<div class="phone-overlay-back">
+    <button type="button" class="btn" id="btn-overlay-back" data-nav="overlay-back">${R.modoru()}</button>
+  </div>`;
+}
+
+function wirePhoneOverlayBack(): void {
+  root.querySelector("#btn-overlay-back")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("UNDO");
+  });
+}
+
+function wireAdminBackButton(): void {
+  root.querySelector("#btn-admin-back")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("UNDO");
+  });
+}
+
+/** PC 向け Esc 案内。スマホではタップ戻るがあるので省略 */
+function escBackHint(extra = ""): string {
+  if (isPhoneInputMode()) return "";
+  const suffix = extra ? ` ${extra}` : "";
+  return `<p class="lead muted">Esc で${R.modoru()}${suffix}</p>`;
 }
 
 /** 管理メニュー内の更新はシェルを壊さずオーバーレイだけ差し替える */
@@ -401,7 +434,8 @@ function bumpFlash(kind: "ok" | "error"): void {
     state.flash = null;
     // エラーオーバーレイ表示中に remount すると入場アニメが再走して二重に見える
     if (state.screen.id === "error") return;
-    render();
+    // 次の JAN 手打ち途中なら flash 解除の remount で桁を落とさない
+    renderAvoidingScanInterrupt();
   }, 450);
 }
 
@@ -674,6 +708,42 @@ function hasScanDraft(): boolean {
 }
 
 /**
+ * JAN／操作コード入力中だけ 1 キーショートカットを抑止する。
+ * 端切れバッファがあるだけで `,`（設定）まで潰すと、キーがバッファに吸い込まれて行き詰まる。
+ */
+function shouldBlockShortcutsForScanDraft(): boolean {
+  if (!hasScanDraft()) return false;
+  const draft = (hiddenInput?.value || scanDraft).trim();
+  if (!draft) return false;
+  const upper = draft.toUpperCase();
+  if (upper.startsWith("TCR")) return true;
+  // 数字だけの途中入力（JAN／お預かり前の誤バッファ）
+  if (/^\d+$/.test(draft)) return true;
+  // 英数字混在の未完成（操作コード途中など）
+  if (/^[0-9A-Z:]+$/i.test(draft)) return true;
+  // 端切れに記号が混ざっただけならショートカットを通す（`,` 誤混入からの脱出）
+  return false;
+}
+
+/** プロキシ再接続などで全 remount すると、HID 連打中の桁が欠けることがある */
+function renderAvoidingScanInterrupt(): void {
+  if (
+    shouldBlockShortcutsForScanDraft() &&
+    (state.screen.id === "register" ||
+      state.screen.id === "idle" ||
+      state.screen.id === "member-scan" ||
+      state.screen.id === "error")
+  ) {
+    const brandSmall = root.querySelector(".brand small");
+    if (brandSmall) {
+      brandSmall.textContent = state.statusNote;
+      return;
+    }
+  }
+  render();
+}
+
+/**
  * 操作コード（TCR:CMD:…）が揃ったら Enter 待ちせず確定する。
  * （サフィックス Enter 無しスキャナや、A/C がショートカットに食われるのを防ぐ）
  */
@@ -758,8 +828,16 @@ function handlePadHid(key: string): void {
     }
   }
 
-  // バッファ空のときだけ 1 キーショートカット（操作コード読取中の A/C 等を誤発火させない）
-  if (!hasScanDraft()) {
+  // 管理メニューは端切れバッファより優先（バッファへ `,` が混入しないようにする）
+  if (raw === "," || raw === ".") {
+    clearScanDraft();
+    dispatchCommand("SETTINGS");
+    reclaimFocusFromPad();
+    return;
+  }
+
+  // バッファ入力中は 1 キーショートカットを抑止（操作コード／JAN の A/C 等）
+  if (!shouldBlockShortcutsForScanDraft()) {
     if (upper === "A") {
       dispatchCommand("CHECKOUT");
       reclaimFocusFromPad();
@@ -795,14 +873,9 @@ function handlePadHid(key: string): void {
       reclaimFocusFromPad();
       return;
     }
-    if (raw === "," || raw === ".") {
-      dispatchCommand("SETTINGS");
-      reclaimFocusFromPad();
-      return;
-    }
   }
 
-  // 数字・英字・: → スキャナバッファ（JAN／TCR:CMD:…）
+  // 数字・英字・: → スキャナバッファ（JAN／TCR:CMD:…）。`,` は上で処理済み
   if (raw === "Backspace") {
     scanBufferBackspace();
     reclaimFocusFromPad();
@@ -1604,6 +1677,7 @@ function acceptMemberCard(raw: string): void {
 }
 
 function openAdmin(tab: AdminTab = "settings"): void {
+  clearScanDraft();
   if (state.screen.id !== "admin") {
     screenBeforeAdmin = state.screen;
   }
@@ -1620,6 +1694,7 @@ function leaveAdmin(): void {
   screenBeforeAdmin = null;
   state.masterEditJan = null;
   state.masterMessage = "";
+  clearScanDraft();
   if (prev && prev.id !== "admin") {
     state.screen = prev;
     render();
@@ -1733,7 +1808,8 @@ function handleProductScan(raw: string): void {
           : proxyOk
             ? "商品情報を取得できませんでした（プロキシ照会または外部DB）"
             : "商品情報を取得できませんでした（プロキシ未接続または外部DB）";
-        if (state.screen.id !== "error") render();
+        // 照会失敗の status 更新でスキャン入力を潰さない
+        if (state.screen.id !== "error") renderAvoidingScanInterrupt();
       }
       return;
     }
@@ -1744,7 +1820,8 @@ function handleProductScan(raw: string): void {
     }
     // 同一 JAN ダイアログ表示中は上書きしない（閉じたあとレジで見える）
     if (state.screen.id === "error") return;
-    render();
+    // 名前取得完了でも次のスキャン連打中なら remount しない
+    renderAvoidingScanInterrupt();
   });
 }
 
@@ -2046,6 +2123,8 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "SETTINGS": {
+      // 端切れ JAN／操作コードが残っていると設定後も混乱するので消す
+      clearScanDraft();
       // 管理キーは店員アシスト解除にもなる（取消・クリアが可能に）
       unlockStaffAssist();
       if (screen.id === "staff-call") {
@@ -2336,8 +2415,16 @@ function onKeyDown(e: KeyboardEvent): void {
     }
   }
 
+  // 管理メニューは端切れバッファより優先（`,` がスキャンバッファに吸われない）
+  if (e.key === "," || e.key === ".") {
+    e.preventDefault();
+    clearScanDraft();
+    dispatchCommand("SETTINGS");
+    return;
+  }
+
   // 操作コード／JAN の入力中は 1 キーショートカットを抑止（TCR:CMD:CHECKOUT の A/C など）
-  if (hasScanDraft()) {
+  if (shouldBlockShortcutsForScanDraft()) {
     return;
   }
 
@@ -2375,13 +2462,6 @@ function onKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     dispatchCommand("STAFF:CALL");
     return;
-  }
-  if (key === "," || key === ".") {
-    // 管理メニュー: カンマで開く
-    if (e.shiftKey || key === ",") {
-      e.preventDefault();
-      dispatchCommand("SETTINGS");
-    }
   }
 }
 
@@ -2658,7 +2738,7 @@ function renderSettingsTab(): string {
       <button type="button" class="btn danger" id="btn-clear-all-storage">端末の保存データを全消去</button>
     </div>
     <p class="lead muted">保存量の目安: 約 ${usedKb} KB（IndexedDB・上限の目安 ${limitMb} MB・ブラウザ依存）。この端末／このオリジンのみ。別ブラウザやシークレットでは共有されません。</p>
-    <p class="lead">Esc で戻る</p>
+    ${escBackHint()}
   `;
 }
 
@@ -2724,7 +2804,7 @@ function renderMasterTab(): string {
       ${state.masterMessage ? `<p class="form-msg">${escapeHtml(state.masterMessage)}</p>` : ""}
     </form>
     ${rows}
-    <p class="lead">Esc で戻る</p>
+    ${escBackHint()}
   `;
 }
 
@@ -2744,7 +2824,7 @@ function renderHistoryTab(): string {
       <button type="button" class="btn danger" id="btn-clear-history" ${payments.length === 0 ? "disabled" : ""}>履歴を消す</button>
     </div>
     ${rows}
-    <p class="lead">Esc で戻る</p>
+    ${escBackHint()}
   `;
 }
 
@@ -2964,7 +3044,8 @@ function renderOverlay(): string {
           <span>キー <kbd>Q</kbd> · ${R.sousa()}QR</span>
         </button>
       </div>
-      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで${R.sentaku()}）</p>
+      ${renderPhoneOverlayBack()}
+      ${escBackHint(`（タッチ不要・キー／スキャンで${R.sentaku()}）`)}
     </div></div>`;
   }
 
@@ -2986,7 +3067,8 @@ function renderOverlay(): string {
           <span>キー <kbd>2</kbd> · <code>TCR:CMD:PAY:MPM</code></span>
         </button>
       </div>
-      <p class="lead">Esc で${R.modoru()}（タッチ不要・キー／スキャンで${R.sentaku()}）</p>
+      ${renderPhoneOverlayBack()}
+      ${escBackHint(`（タッチ不要・キー／スキャンで${R.sentaku()}）`)}
     </div></div>`;
   }
 
@@ -3015,6 +3097,8 @@ function renderOverlay(): string {
           ? `${R.shita()}のテンキーで${R.azukari()}金額 → ${R.kakutei()}`
           : `${R.suuji()}キーで${R.azukari()}金額 → Enter で${R.kakutei()}`
       }</p>
+      ${renderPhoneOverlayBack()}
+      ${escBackHint()}
     </div></div>`;
   }
 
@@ -3033,7 +3117,8 @@ function renderOverlay(): string {
           ${cam}
           <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
           <p class="lead muted">デモ用: <code>TCR:CMD:PAY:CPM:OK</code>（印刷シートの「スマホ決済コード」）</p>
-          <p class="lead">Esc で${R.modoru()}</p>
+          ${renderPhoneOverlayBack()}
+          ${escBackHint()}
         </div></div>`;
       }
       const phaseLabel =
@@ -3071,6 +3156,7 @@ function renderOverlay(): string {
             : ""
         }
         <p class="status-msg">※${R.jissai()}の${R.kessai()}は${R.okonau()}いません（デモ）</p>
+        ${s.phase === "ready" ? `${renderPhoneOverlayBack()}${escBackHint()}` : ""}
       </div>
     </div></div>`;
   }
@@ -3107,8 +3193,13 @@ function renderOverlay(): string {
       </div>`;
     return `<div class="overlay"><div class="panel">
       <h2>${R.torikeshi()}する${R.shouhin()}を${rb("選", "えら")}ぶ</h2>
-      <p class="lead">パッドまたは↑↓で${rb("選", "えら")}び、Enter で1${R.ten()}${R.torikeshi()}。Esc で${R.modoru()}。</p>
+      <p class="lead">${
+        isPhoneInputMode()
+          ? `${R.shouhin()}を${rb("選", "えら")}んで1${R.ten()}${R.torikeshi()}。`
+          : `パッドまたは↑↓で${rb("選", "えら")}び、Enter で1${R.ten()}${R.torikeshi()}。Esc で${R.modoru()}。`
+      }</p>
       ${rows}
+      ${renderPhoneOverlayBack()}
     </div></div>`;
   }
 
@@ -3277,6 +3368,7 @@ function render(): void {
   wireShutdownConfirmUi();
   wireClearConfirmUi();
   wireErrorBackUi();
+  wirePhoneOverlayBack();
   wireRemoveLineUi();
   wireCashlessUi();
   wireAdminUi();
@@ -3438,12 +3530,36 @@ function wireScanInput(): void {
       // 空 Enter（ハイライト決定／CONFIRM）だけサフィックス無視
       if (performance.now() < ignoreScanEnterUntil) return;
       handleEnterAction();
+      return;
+    }
+    // スキャナフォーカス中でも管理キーはバッファへ入れない
+    if (e.key === "," || e.key === ".") {
+      e.preventDefault();
+      e.stopPropagation();
+      clearScanDraft();
+      dispatchCommand("SETTINGS");
+      return;
+    }
+    // remount レース対策: キー確定前に draft を先送り（default で input にも入る）
+    if (
+      e.key.length === 1 &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      /^[0-9a-zA-Z:]$/i.test(e.key)
+    ) {
+      const cur = hiddenInput?.value ?? scanDraft;
+      scanDraft = cur + e.key;
+      // 表示だけ先に合わせる（value はブラウザが入れる）
+      updateScanBufferUi();
+      bumpScanIdleClear();
     }
   };
   // Enter なし機種向けの自動確定は誤爆しやすいので行わない。
   // 放置された未確定入力だけクリアする。
   // 手打ちは桁の間で考え込むことがあるので短すぎると途中消去→桁数違いになる。
   hiddenInput.oninput = () => {
+    // keydown 先送りと二重にならないよう、DOM の正本で上書き
     scanDraft = hiddenInput?.value ?? "";
     updateScanBufferUi();
     bumpScanIdleClear();
@@ -3453,6 +3569,8 @@ function wireScanInput(): void {
 
 function wireAdminUi(): void {
   if (state.screen.id !== "admin") return;
+
+  wireAdminBackButton();
 
   root.querySelectorAll<HTMLButtonElement>("[data-admin-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -3704,12 +3822,13 @@ function scheduleProxyReconnect(): void {
         ? "宅内プロキシに接続しました（遅延起動）"
         : "宅内プロキシに接続（Yahoo Client ID 未設定のため照会は弱いことがあります）";
       // 待ち受け／管理／スキャンなら接続表示を更新
+      // スキャナ連打中の全 remount は桁欠けの原因になるので避ける
       if (
         state.screen.id === "idle" ||
         state.screen.id === "admin" ||
         state.screen.id === "register"
       ) {
-        render();
+        renderAvoidingScanInterrupt();
       }
     })();
   }, delay);
