@@ -166,6 +166,7 @@ export async function checkProxyLookup(
     url.searchParams.set("jan", "4901234567894");
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
+      cache: "no-store",
       signal: AbortSignal.timeout(8000),
     });
     if (res.status === 200 || res.status === 404) {
@@ -189,6 +190,7 @@ export async function checkProxyHealth(
     const url = new URL("health", base);
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
+      cache: "no-store",
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
@@ -273,6 +275,7 @@ export async function postSystemControl(
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: "{}",
+      cache: "no-store",
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
