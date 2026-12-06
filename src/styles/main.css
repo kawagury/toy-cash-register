@@ -1061,6 +1061,56 @@ ruby.rb rp {
   margin: 0;
 }
 
+.input-mode-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.4rem;
+  font-size: 0.68rem;
+  color: rgba(61, 95, 84, 0.86);
+  line-height: 1.2;
+}
+
+.input-mode-control.is-compact {
+  flex: 0 1 auto;
+}
+
+.input-mode-control .input-mode-label {
+  white-space: nowrap;
+}
+
+.input-mode-control select {
+  font: inherit;
+  font-size: 0.68rem;
+  max-width: 6.5rem;
+  padding: 0.12rem 0.25rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.72);
+  color: inherit;
+}
+
+.input-mode-control .input-mode-hint {
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.settings-input-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.65rem 0 0.25rem;
+}
+
+.settings-input-mode select {
+  font: inherit;
+  max-width: 16rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
 .pad-open-btn {
   appearance: none;
   border: 0;

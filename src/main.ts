@@ -37,6 +37,13 @@ import {
   type PaymentRecord,
 } from "./lib/history";
 import {
+  INPUT_MODE_PREFERENCES,
+  isInputModePreference,
+  resolveInputMode,
+  resolvedInputModeLabel,
+  type ResolvedInputMode,
+} from "./lib/inputMode";
+import {
   BAG_PRODUCT_JAN,
   DEFAULT_BAG_PRICE_YEN,
   DEFAULT_SETTINGS,
@@ -392,8 +399,19 @@ function isAdminScreen(): boolean {
   return state.screen.id === "admin";
 }
 
+/** 設定希望を解決した入力モード（PC＝スキャナ／パッド、スマホ＝本体タップ） */
+function currentInputMode(): ResolvedInputMode {
+  return resolveInputMode(state.settings.inputModePreference);
+}
+
+function isPhoneInputMode(): boolean {
+  return currentInputMode() === "phone";
+}
+
 function focusScan(): void {
   if (isAdminScreen()) return;
+  // スマホモードはタップ操作優先（隠し input へ常時フォーカスしない）
+  if (isPhoneInputMode()) return;
   requestAnimationFrame(() => {
     hiddenInput?.focus({ preventScroll: true });
   });
@@ -817,6 +835,12 @@ function handlePadKey(key: PadKey): void {
 
 function openControlPad(): void {
   void unlockAudio();
+  if (isPhoneInputMode()) {
+    state.statusNote =
+      "スマホモードでは操作パッドを使いません（入力モードを PC に切り替えてください）";
+    render();
+    return;
+  }
   const win = openPadWindow(padWindowRef);
   padWindowRef = win;
   if (!win) {
@@ -1125,8 +1149,9 @@ function renderSessionChrome(): string {
   return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
 }
 
-/** フッター用（パッド起動。スキャン等ではナビ対象外＝進む系を優先） */
+/** フッター用（パッド起動。スマホモードでは出さない。スキャン等ではナビ対象外） */
 function renderPadOpenControl(): string {
+  if (isPhoneInputMode()) return "";
   const skipNav =
     state.screen.id === "register" ||
     state.screen.id === "idle" ||
@@ -1134,6 +1159,52 @@ function renderPadOpenControl(): string {
       ? " data-nav-skip"
       : "";
   return `<button type="button" class="pad-open-btn" id="btn-open-pad" title="Pi横の小型液晶向けパッド"${skipNav}>パッドを${rb("開", "ひら")}く</button>`;
+}
+
+/** 入力モード切替（自動／PC／スマホ）。管理・フッタ共用 */
+function renderInputModeControl(opts: { id: string; compact?: boolean }): string {
+  const pref = state.settings.inputModePreference;
+  const resolved = currentInputMode();
+  const resolvedLabel = resolvedInputModeLabel(resolved);
+  const options = INPUT_MODE_PREFERENCES.map(
+    (o) =>
+      `<option value="${escapeAttr(o.id)}" ${pref === o.id ? "selected" : ""}>${escapeHtml(o.label)}</option>`,
+  ).join("");
+  const hint = pref === "auto"
+    ? `（いま ${escapeHtml(resolvedLabel)}）`
+    : "";
+  const label = opts.compact
+    ? `${R.nyuuryoku()}`
+    : `${R.nyuuryoku()}モード`;
+  return `<label class="input-mode-control${opts.compact ? " is-compact" : ""}" for="${escapeAttr(opts.id)}">
+    <span class="input-mode-label">${label}</span>
+    <select id="${escapeAttr(opts.id)}" name="inputMode" data-nav-skip aria-label="入力モード">
+      ${options}
+    </select>
+    <span class="input-mode-hint muted">${hint}</span>
+  </label>`;
+}
+
+function persistInputModePreference(raw: string): void {
+  if (!isInputModePreference(raw)) return;
+  if (state.settings.inputModePreference === raw) return;
+  state.settings = { ...state.settings, inputModePreference: raw };
+  saveSettings(state.settings);
+  const resolved = resolvedInputModeLabel(currentInputMode());
+  state.statusNote =
+    raw === "auto"
+      ? `入力モードを自動にしました（いま ${resolved}）`
+      : `入力モードを ${resolved} に固定しました`;
+  render();
+}
+
+function wireInputModeControls(): void {
+  // 管理フォーム内の #settings-input-mode は settingsForm の persist が担当
+  const footerSel = root.querySelector<HTMLSelectElement>("#input-mode-footer");
+  footerSel?.addEventListener("change", () => {
+    void unlockAudio();
+    persistInputModePreference(footerSel.value);
+  });
 }
 
 function wireSessionChrome(): void {
@@ -2154,6 +2225,15 @@ function renderSettingsTab(): string {
       <label class="check"><input type="checkbox" name="speech" ${st.speechEnabled ? "checked" : ""}/> 読み上げ（初期OFF）</label>
       <label class="check"><input type="checkbox" name="selfcheckout" ${st.selfCheckoutMode ? "checked" : ""}/> セルフレジモード</label>
       <p class="lead muted settings-hint">ON: 待受で袋／マイバッグ案内＋イラスト。OFF: 通常レジ（短い案内）。どちらも「レジ袋を購入する」「マイバッグをセットしました」の2ボタンで開始。</p>
+      <label class="settings-input-mode">入力モード（表示・操作）
+        <select id="settings-input-mode" name="inputMode">
+          ${INPUT_MODE_PREFERENCES.map(
+            (o) =>
+              `<option value="${escapeAttr(o.id)}" ${st.inputModePreference === o.id ? "selected" : ""}>${escapeHtml(o.label)}</option>`,
+          ).join("")}
+        </select>
+      </label>
+      <p class="lead muted settings-hint">自動: 画面幅とタッチ能力で判定（いま <strong>${escapeHtml(resolvedInputModeLabel(resolveInputMode(st.inputModePreference)))}</strong>）。PC: USBスキャナ＋キーボード／操作パッド。スマホ: 本体タップ（パッドなし・カメラ読取は次バージョン）。フッタからも切替できます。</p>
       <label>レジ袋の単価（円）
         <input type="number" name="bagprice" min="0" max="999" step="1" value="${escapeAttr(String(st.bagPriceYen))}" />
       </label>
@@ -2240,10 +2320,14 @@ function renderSettingsTab(): string {
 
     <section class="pad-guide" aria-labelledby="pad-guide-title">
       <h3 id="pad-guide-title">操作パッド（小型液晶）</h3>
-      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。方向キー／Enter／Esc に加え、パッドにフォーカスが残っていても数字・Backspace・スキャナ入力を本体へ転送します（マルチディスプレイ対策）。</p>
-      <div class="admin-actions">
+      <p class="lead muted">Pi 本体横の小型タッチ液晶（目安 800×480）向け。方向キー／Enter／Esc に加え、パッドにフォーカスが残っていても数字・Backspace・スキャナ入力を本体へ転送します（マルチディスプレイ対策）。スマホモードでは使いません（入力モードを PC にしてください）。</p>
+      ${
+        isPhoneInputMode()
+          ? `<p class="lead muted settings-hint">いまはスマホモードのためパッド起動ボタンを隠しています。</p>`
+          : `<div class="admin-actions">
         <button type="button" class="btn primary" id="btn-open-pad" data-nav="open-pad">パッドを開く</button>
-      </div>
+      </div>`
+      }
     </section>
 
     <div class="admin-actions">
@@ -2376,12 +2460,16 @@ function isWelcomeScreen(): boolean {
   );
 }
 
+function inputModeShellClass(): string {
+  return isPhoneInputMode() ? "input-mode-phone" : "input-mode-pc";
+}
+
 function renderWelcome(): void {
   const s = state.screen;
   const shellClass =
     s.id === "thanks"
-      ? "shell welcome-shell welcome-shell-center"
-      : "shell welcome-shell";
+      ? `shell welcome-shell welcome-shell-center ${inputModeShellClass()}`
+      : `shell welcome-shell ${inputModeShellClass()}`;
   let body = "";
   if (s.id === "idle") {
     const guide = idleGuideText(state.settings);
@@ -2470,6 +2558,7 @@ function renderWelcome(): void {
       ${chrome}
       ${body}
       <footer class="app-footer">
+        ${renderInputModeControl({ id: "input-mode-footer", compact: true })}
         ${renderPadOpenControl()}
         <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
       </footer>
@@ -2482,6 +2571,7 @@ function renderWelcome(): void {
   wireWelcomeUi();
   wireSessionChrome();
   wirePadOpenUi();
+  wireInputModeControls();
   syncNavHighlight();
   focusScan();
 }
@@ -2737,7 +2827,7 @@ function render(): void {
     : `<span class="hint-locked"><kbd>Esc</kbd>／<kbd>C</kbd> ${R.tenin()}${R.kaijo()}${R.ato()}</span>`;
 
   root.innerHTML = `
-    <div class="shell register-shell">
+    <div class="shell register-shell ${inputModeShellClass()}">
       <header class="register-top">
         ${renderSessionChrome()}
         <div class="brand">
@@ -2795,6 +2885,7 @@ function render(): void {
         </div>
         <footer class="app-footer">
           ${renderAttribution()}
+          ${renderInputModeControl({ id: "input-mode-footer", compact: true })}
           ${renderPadOpenControl()}
           <p class="app-version" aria-label="アプリのバージョン">v${escapeHtml(__APP_VERSION__)}</p>
         </footer>
@@ -2812,6 +2903,7 @@ function render(): void {
   wireSessionChrome();
   wireCheckoutUi();
   wirePadOpenUi();
+  wireInputModeControls();
   wireAbortConfirmUi();
   wireShutdownConfirmUi();
   wireRemoveLineUi();
@@ -2916,12 +3008,28 @@ function wireCashlessUi(): void {
   });
 }
 
+/** スキャナ用隠し input 以外の、操作可能な UI にフォーカスが移ったか */
+function isInteractiveUiFocus(el: Element | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  if (!root.contains(el)) return false;
+  if (el === hiddenInput || el.id === "scan-input") return false;
+  return Boolean(
+    el.closest(
+      "select, textarea, button, a, label, input:not(.scan-input), [contenteditable='true']",
+    ),
+  );
+}
+
 function wireScanInput(): void {
   if (!hiddenInput) return;
   hiddenInput.onblur = () => {
-    // 設定フォーム操作中以外はフォーカス復帰
-    if (isAdminScreen()) return;
-    window.setTimeout(focusScan, 0);
+    // 設定フォーム操作中・スマホモード以外はフォーカス復帰
+    if (isAdminScreen() || isPhoneInputMode()) return;
+    window.setTimeout(() => {
+      // フッタの入力モード select など、実 UI 操作中はスキャナへ奪い返さない
+      if (isInteractiveUiFocus(document.activeElement)) return;
+      focusScan();
+    }, 0);
   };
   hiddenInput.onkeydown = (e) => {
     if (e.key === "Enter") {
@@ -2965,7 +3073,7 @@ function wireAdminUi(): void {
 
   const settingsForm = root.querySelector<HTMLFormElement>("#settings-form");
   if (settingsForm) {
-    const persist = () => {
+    const persist = (ev?: Event) => {
       const fd = new FormData(settingsForm);
       const clientIdInput = root.querySelector<HTMLInputElement>(
         "#settings-yahoo-client-id",
@@ -2974,6 +3082,12 @@ function wireAdminUi(): void {
         "#settings-proxy-start-os",
       );
       const osRaw = osSelect?.value ?? state.settings.proxyStartOs;
+      const modeRaw = String(fd.get("inputMode") ?? "");
+      const inputModePreference = isInputModePreference(modeRaw)
+        ? modeRaw
+        : state.settings.inputModePreference;
+      const modeChanged =
+        inputModePreference !== state.settings.inputModePreference;
       state.settings = {
         soundEnabled: fd.get("sound") === "on",
         speechEnabled: fd.get("speech") === "on",
@@ -2986,11 +3100,24 @@ function wireAdminUi(): void {
         proxyStartOs: isProxyTargetOs(osRaw)
           ? osRaw
           : state.settings.proxyStartOs,
+        inputModePreference,
       };
       saveSettings(state.settings);
+      // 入力モード変更時はパッド表示などを即反映（フッタ select と二重にならないよう settings 側のみ）
+      const fromInputMode =
+        ev?.target instanceof HTMLElement &&
+        ev.target.id === "settings-input-mode";
+      if (modeChanged && fromInputMode) {
+        const resolved = resolvedInputModeLabel(currentInputMode());
+        state.statusNote =
+          inputModePreference === "auto"
+            ? `入力モードを自動にしました（いま ${resolved}）`
+            : `入力モードを ${resolved} に固定しました`;
+        render();
+      }
     };
-    settingsForm.addEventListener("change", persist);
-    settingsForm.addEventListener("input", persist);
+    settingsForm.addEventListener("change", (ev) => persist(ev));
+    settingsForm.addEventListener("input", (ev) => persist(ev));
   }
 
   root.querySelector("#btn-clear-all-storage")?.addEventListener("click", () => {
