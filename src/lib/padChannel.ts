@@ -209,7 +209,8 @@ export function subscribePadKeys(
       const url = new URL("api/pad", proxyBase);
       url.searchParams.set("since", String(padSince));
       url.searchParams.set("timeout", "20");
-      const res = await fetch(url);
+      // サーバー側 20s ホールド＋余裕。無いとモバイル回線切替で fetch が永久待ちになりうる
+      const res = await fetch(url, { signal: AbortSignal.timeout(25_000) });
       if (res.ok) {
         const data = (await res.json()) as {
           since?: number;
@@ -222,7 +223,7 @@ export function subscribePadKeys(
         }
       }
     } catch {
-      /* proxy 未起動時は黙って再試行 */
+      /* proxy 未起動・タイムアウト時は黙って再試行 */
     }
     if (!stopped) {
       pollTimer = window.setTimeout(() => {

@@ -260,12 +260,45 @@
       <code style="display:inline">OPERATION_SHEET_LIST</code> と対応します。
     </p>
 
-    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"
+      onerror="window.__tcrJsBarcodeFailed=true"
+    ></script>
     <script type="module">
-      import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
-
       function rb(kanji, reading) {
         return `<ruby>${kanji}<rp>（</rp><rt>${reading}</rt><rp>）</rp></ruby>`;
+      }
+
+      function showGridError(msg) {
+        for (const id of ["grid-flow", "grid-actions", "grid-digits"]) {
+          const grid = document.getElementById(id);
+          if (!grid) continue;
+          grid.innerHTML = `<p class="footer-note" role="alert">${msg}</p>`;
+        }
+      }
+
+      function wirePrintBack() {
+        document.getElementById("btn-print")?.addEventListener("click", () => {
+          window.print();
+        });
+        document.getElementById("btn-back")?.addEventListener("click", () => {
+          const path = location.pathname.replace(/op-qr\.html$/, "");
+          location.href = path || "./";
+        });
+      }
+
+      let QRCode = null;
+      try {
+        QRCode = (await import("https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm"))
+          .default;
+      } catch (err) {
+        console.error(err);
+        const banner = document.createElement("p");
+        banner.className = "footer-note";
+        banner.setAttribute("role", "alert");
+        banner.textContent =
+          "QR ライブラリの読み込みに失敗しました。ネット接続を確認して再読み込みしてください。当面はコード文字列のみ表示します。";
+        document.querySelector("header")?.insertAdjacentElement("afterend", banner);
       }
 
       /** commands.ts の OPERATION_SHEET_LIST と同期すること（labelHtml は子供向けふりがな） */
@@ -303,59 +336,83 @@
 
       async function fillGrid(id, group) {
         const grid = document.getElementById(id);
+        if (!grid) return;
         grid.textContent = "";
         for (const [labelHtml, payload, key, g, plain] of items) {
           if (g !== group) continue;
-          const url = await QRCode.toDataURL(payload, {
-            margin: 1,
-            width: 280,
-            errorCorrectionLevel: "M",
-            color: { dark: "#0f4435", light: "#ffffff" },
-          });
           const el = document.createElement("article");
           el.className = "card";
           const svgId = `bc-${payload.replace(/[^A-Z0-9]/gi, "-")}`;
+          let qrHtml = `<p class="key">（QR 未生成・コードを手入力／別端末で表示）</p>`;
+          if (QRCode) {
+            try {
+              const url = await QRCode.toDataURL(payload, {
+                margin: 1,
+                width: 280,
+                errorCorrectionLevel: "M",
+                color: { dark: "#0f4435", light: "#ffffff" },
+              });
+              qrHtml = `<img class="qr" alt="${plain} の操作QR" src="${url}" width="280" height="280" />`;
+            } catch (err) {
+              console.error(err);
+            }
+          }
           el.innerHTML = `
             <strong>${labelHtml}</strong>
             <div class="tags"><span class="tag">QR</span><span class="tag">Code128</span></div>
-            <img class="qr" alt="${plain} の操作QR" src="${url}" width="280" height="280" />
+            ${qrHtml}
             <svg class="barcode" id="${svgId}"></svg>
             <div class="key">キー: ${key}</div>
             <code>${payload}</code>
           `;
           grid.appendChild(el);
-          try {
-            window.JsBarcode(`#${svgId}`, payload, {
-              format: "CODE128",
-              displayValue: false,
-              margin: 0,
-              height: 48,
-              width: 1.2,
-              background: "#ffffff",
-              lineColor: "#0f4435",
-            });
-          } catch (err) {
+          if (window.JsBarcode && !window.__tcrJsBarcodeFailed) {
+            try {
+              window.JsBarcode(`#${svgId}`, payload, {
+                format: "CODE128",
+                displayValue: false,
+                margin: 0,
+                height: 48,
+                width: 1.2,
+                background: "#ffffff",
+                lineColor: "#0f4435",
+              });
+            } catch (err) {
+              const node = el.querySelector(`#${svgId}`);
+              if (node) {
+                node.replaceWith(
+                  Object.assign(document.createElement("div"), {
+                    className: "key",
+                    textContent: "（バーコード生成失敗）",
+                  }),
+                );
+              }
+            }
+          } else {
             const node = el.querySelector(`#${svgId}`);
-            if (node) node.replaceWith(Object.assign(document.createElement("div"), {
-              className: "key",
-              textContent: "（バーコード生成失敗）",
-            }));
+            if (node) {
+              node.replaceWith(
+                Object.assign(document.createElement("div"), {
+                  className: "key",
+                  textContent: "（バーコードライブラリ未読込）",
+                }),
+              );
+            }
           }
         }
       }
 
-      await fillGrid("grid-flow", "flow");
-      await fillGrid("grid-actions", "action");
-      await fillGrid("grid-digits", "digit");
-
-      document.getElementById("btn-print")?.addEventListener("click", () => {
-        window.print();
-      });
-
-      document.getElementById("btn-back")?.addEventListener("click", () => {
-        const path = location.pathname.replace(/op-qr\.html$/, "");
-        location.href = path || "./";
-      });
+      try {
+        await fillGrid("grid-flow", "flow");
+        await fillGrid("grid-actions", "action");
+        await fillGrid("grid-digits", "digit");
+      } catch (err) {
+        console.error(err);
+        showGridError(
+          "印刷用コードの生成中にエラーが出ました。再読み込みしてください。",
+        );
+      }
+      wirePrintBack();
     </script>
   </body>
 </html>
