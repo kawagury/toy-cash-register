@@ -2876,14 +2876,17 @@ function wireScanInput(): void {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
-      if (performance.now() < ignoreScanEnterUntil) return;
       const v = hiddenInput?.value ?? scanDraft;
-      clearScanDraft();
+      // バッファ確定は ignore しない。
+      // PAY:CPM は PAY:CPM:OK の接頭辞のため自動確定できず Enter が必要。
+      // 直前コマンドのサフィックス無視窓でその Enter まで落とすと方式選択に留まる。
       if (v.trim()) {
+        clearScanDraft();
         onScanLine(v);
         return;
       }
-      // 空 Enter: ハイライト決定（なければ画面の CONFIRM）
+      // 空 Enter（ハイライト決定／CONFIRM）だけサフィックス無視
+      if (performance.now() < ignoreScanEnterUntil) return;
       handleEnterAction();
     }
   };
