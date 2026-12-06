@@ -1148,6 +1148,10 @@ function canShowStaffCallButton(): boolean {
 }
 
 function renderSessionChrome(): string {
+  // スマホは下部ソフトキーへ集約（上部は空プレースホルダのみ）
+  if (isPhoneInputMode()) {
+    return `<div class="session-chrome is-empty" role="group" aria-label="セッション操作"></div>`;
+  }
   // 中断／店員呼出もハイライトナビ対象（自動収集）。誤操作は中断確認ダイアログで防ぐ。
   const abort = canShowAbortButton()
     ? `<button type="button" class="btn session-btn" id="btn-abort">${R.chudan()}</button>`
@@ -1157,6 +1161,140 @@ function renderSessionChrome(): string {
     : "";
   // 空でもプレースホルダを出し、welcome-shell の grid 行数を崩さない（中央配置のため）
   return `<div class="session-chrome${abort || staff ? "" : " is-empty"}" role="group" aria-label="セッション操作">${abort}${staff}</div>`;
+}
+
+/** スマホモード専用の下部ソフトキー（パッド非依存・dispatchCommand 直結） */
+function renderSoftKeyBar(): string {
+  if (!isPhoneInputMode()) return "";
+  if (isAdminScreen()) return "";
+  const id = state.screen.id;
+  if (id === "thanks" || id === "staff-call") return "";
+  // オーバーレイ内に操作がある画面はパネル側に任せる（背面のバーは触れない）
+  if (
+    id === "confirm-abort" ||
+    id === "confirm-shutdown" ||
+    id === "confirm-clear" ||
+    id === "pay-select" ||
+    id === "cashless-select" ||
+    id === "cash" ||
+    id === "cashless" ||
+    id === "remove-line" ||
+    id === "error" ||
+    id === "admin"
+  ) {
+    return "";
+  }
+
+  type SoftBtn = {
+    key: string;
+    label: string;
+    cmd?: AppCommand;
+    className?: string;
+    disabled?: boolean;
+  };
+
+  const keys: SoftBtn[] = [];
+  const push = (b: SoftBtn) => keys.push(b);
+
+  // 戻る（UNDO）: 待受以外
+  if (id !== "idle") {
+    push({ key: "undo", label: R.modoru(), cmd: "UNDO" });
+  }
+
+  if (canShowAbortButton()) {
+    push({
+      key: "abort",
+      label: R.chudan(),
+      cmd: "ABORT",
+      className: "soft-key-warn",
+    });
+  }
+  if (canShowStaffCallButton()) {
+    push({
+      key: "staff",
+      label: `${R.tenin()}を${R.yobu()}`,
+      cmd: "STAFF:CALL",
+    });
+  }
+
+  if (id === "register" && canEditCartItems()) {
+    push({
+      key: "clear",
+      label: `${R.zen()}クリア`,
+      cmd: "CLEAR",
+      className: "soft-key-warn",
+    });
+  }
+
+  push({ key: "sound", label: R.otoOnOff(), cmd: "SOUND" });
+  push({ key: "settings", label: R.settei(), cmd: "SETTINGS" });
+
+  if (keys.length === 0) return "";
+
+  const buttons = keys
+    .map((b) => {
+      const cls = `btn soft-key${b.className ? ` ${b.className}` : ""}`;
+      const dis = b.disabled ? " disabled" : "";
+      const cmdAttr = b.cmd ? ` data-soft-cmd="${escapeAttr(b.cmd)}"` : "";
+      return `<button type="button" class="${cls}" data-soft-key="${escapeAttr(b.key)}"${cmdAttr}${dis}>${b.label}</button>`;
+    })
+    .join("");
+
+  return `<nav class="soft-key-bar" aria-label="タッチ操作">${buttons}</nav>`;
+}
+
+function wireSoftKeyBar(): void {
+  root.querySelectorAll<HTMLButtonElement>("[data-soft-cmd]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void unlockAudio();
+      const cmd = btn.dataset.softCmd;
+      if (!cmd) return;
+      dispatchCommand(cmd as AppCommand);
+    });
+  });
+}
+
+/** 現金画面向けスマホテンキー */
+function renderPhoneCashNumpad(): string {
+  if (!isPhoneInputMode()) return "";
+  if (state.screen.id !== "cash" || state.screen.change !== null) return "";
+  const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "↵"];
+  const cells = digits
+    .map((d) => {
+      if (d === "⌫") {
+        return `<button type="button" class="btn soft-num soft-num-bs" data-soft-cash="backspace" aria-label="一文字消す">⌫</button>`;
+      }
+      if (d === "↵") {
+        return `<button type="button" class="btn primary soft-num soft-num-enter" data-soft-cash="enter" aria-label="確定">${R.kakutei()}</button>`;
+      }
+      return `<button type="button" class="btn soft-num" data-soft-cash-digit="${d}">${d}</button>`;
+    })
+    .join("");
+  return `<div class="phone-cash-numpad" role="group" aria-label="お預かりテンキー">${cells}</div>`;
+}
+
+function wirePhoneCashNumpad(): void {
+  root.querySelectorAll<HTMLButtonElement>("[data-soft-cash-digit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void unlockAudio();
+      const d = btn.dataset.softCashDigit;
+      if (d) appendCashDigits(d);
+    });
+  });
+  root.querySelector("[data-soft-cash='backspace']")?.addEventListener("click", () => {
+    void unlockAudio();
+    cashBackspace();
+  });
+  root.querySelector("[data-soft-cash='enter']")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("CONFIRM");
+  });
+}
+
+function phoneConfirmActionsClass(): string {
+  return isPhoneInputMode()
+    ? "welcome-actions phone-confirm-actions"
+    : "welcome-actions";
 }
 
 /** フッター用（パッド起動。スマホモードでは出さない。スキャン等ではナビ対象外） */
@@ -1350,7 +1488,7 @@ async function openCameraScanOverlay(): Promise<void> {
     );
     if (statusEl) {
       statusEl.textContent = "";
-      statusEl.innerHTML = `バーコードを枠に${rb("合", "あ")}わせてください`;
+      statusEl.innerHTML = `バーコードを枠に${rb("合", "あ")}わせてください（${R.yomitori()}中）`;
     }
   } catch (err) {
     stopCameraSession();
@@ -2744,6 +2882,7 @@ function renderWelcome(): void {
       ${chrome}
       ${body}
       ${cameraBtn ? `<div class="welcome-camera-actions">${cameraBtn}</div>` : ""}
+      ${renderSoftKeyBar()}
       <footer class="app-footer">
         ${renderInputModeControl({ id: "input-mode-footer", compact: true })}
         ${renderPadOpenControl()}
@@ -2758,6 +2897,7 @@ function renderWelcome(): void {
   wireWelcomeUi();
   wireSessionChrome();
   wireCameraScanButton();
+  wireSoftKeyBar();
   wirePadOpenUi();
   wireInputModeControls();
   syncNavHighlight();
@@ -2796,10 +2936,15 @@ function renderOverlay(): string {
       ? s.title
       : `${R.yomitori()}れませんでした`;
     // title / message は子供向けふりがな HTML を含む（動的値は呼び出し側で escape）
+    const backBtn = isPhoneInputMode()
+      ? `<div class="${phoneConfirmActionsClass()}">
+        <button type="button" class="btn primary" id="btn-error-back" data-nav="error-back">${R.modoru()}</button>
+      </div>`
+      : `<p class="lead">Esc / Enter で${R.modoru()}</p>`;
     return `<div class="overlay"><div class="panel error-panel">
       <h2>${title}</h2>
       <p class="big">${s.message}</p>
-      <p class="lead">Esc / Enter で${R.modoru()}</p>
+      ${backBtn}
     </div></div>`;
   }
 
@@ -2864,7 +3009,12 @@ function renderOverlay(): string {
         }
       </div>
       <div class="tender-display">${escapeHtml(s.tender || "0")}</div>
-      <p class="lead">${R.suuji()}キーで${R.azukari()}金額 → Enter で${R.kakutei()}</p>
+      ${renderPhoneCashNumpad()}
+      <p class="lead">${
+        isPhoneInputMode()
+          ? `${R.shita()}のテンキーで${R.azukari()}金額 → ${R.kakutei()}`
+          : `${R.suuji()}キーで${R.azukari()}金額 → Enter で${R.kakutei()}`
+      }</p>
     </div></div>`;
   }
 
@@ -2926,9 +3076,16 @@ function renderOverlay(): string {
   }
 
   if (s.id === "confirm-clear") {
+    const keyHint = isPhoneInputMode()
+      ? ""
+      : `<p class="lead muted">もう${R.ichido()} <kbd>C</kbd> または Enter / ${R.sousa()}QRでクリア。Esc でキャンセル。</p>`;
     return `<div class="overlay"><div class="panel">
       <h2>カートをクリアしますか？</h2>
-      <p class="lead">もう${R.ichido()} <kbd>C</kbd> または Enter / ${R.sousa()}QRでクリア。Esc でキャンセル。</p>
+      <div class="${phoneConfirmActionsClass()}">
+        <button type="button" class="btn danger" id="btn-clear-confirm" data-nav="clear-yes">${R.hai()}</button>
+        <button type="button" class="btn" id="btn-clear-cancel" data-nav="clear-no">${R.iie()}</button>
+      </div>
+      ${keyHint}
     </div></div>`;
   }
 
@@ -2960,14 +3117,17 @@ function renderOverlay(): string {
       state.cart.lines.length > 0
         ? `<p class="lead">カートの${R.naiyou()}は${R.kieru()}。</p>`
         : "";
+    const keyHint = isPhoneInputMode()
+      ? ""
+      : `<p class="lead muted">Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.chudan()} · Esc でいいえ</p>`;
     return `<div class="overlay"><div class="panel">
       <h2>${R.kaikei()}を${R.chudan()}しますか？</h2>
       ${cartNote}
-      <div class="welcome-actions">
-        <button type="button" class="btn danger" id="btn-abort-confirm">はい</button>
-        <button type="button" class="btn" id="btn-abort-cancel">いいえ</button>
+      <div class="${phoneConfirmActionsClass()}">
+        <button type="button" class="btn danger" id="btn-abort-confirm">${R.hai()}</button>
+        <button type="button" class="btn" id="btn-abort-cancel">${R.iie()}</button>
       </div>
-      <p class="lead muted">Enter / <kbd>X</kbd> / ${R.sousa()}コードで${R.chudan()} · Esc でいいえ</p>
+      ${keyHint}
     </div></div>`;
   }
 
@@ -2976,14 +3136,17 @@ function renderOverlay(): string {
       ? `<p class="status-msg shutdown-confirm-msg" role="status" aria-live="assertive">${escapeHtml(s.message)}</p>`
       : `<p class="lead">${R.shutdown()}します。もういちど「はい」で${R.kakutei()}。</p>`;
     const busyAttr = s.busy ? " disabled aria-busy=\"true\"" : "";
+    const keyHint = isPhoneInputMode()
+      ? ""
+      : `<p class="lead muted">Enter / ${R.sousa()}コード <code>TCR:CMD:SHUTDOWN</code> ではい · Esc でいいえ</p>`;
     return `<div class="overlay overlay-center"><div class="panel panel-center">
       <h2>${R.dengen()}を${R.kiru()}か？</h2>
       ${msg}
-      <div class="welcome-actions">
-        <button type="button" class="btn danger" id="btn-shutdown-confirm" data-nav="shutdown-yes"${busyAttr}>はい</button>
-        <button type="button" class="btn" id="btn-shutdown-cancel" data-nav="shutdown-no"${s.busy ? " disabled" : ""}>いいえ</button>
+      <div class="${phoneConfirmActionsClass()}">
+        <button type="button" class="btn danger" id="btn-shutdown-confirm" data-nav="shutdown-yes"${busyAttr}>${R.hai()}</button>
+        <button type="button" class="btn" id="btn-shutdown-cancel" data-nav="shutdown-no"${s.busy ? " disabled" : ""}>${R.iie()}</button>
       </div>
-      <p class="lead muted">Enter / ${R.sousa()}コード <code>TCR:CMD:SHUTDOWN</code> ではい · Esc でいいえ</p>
+      ${keyHint}
       <p class="lead muted">待ち受け（TOP）からも同じ確認へ進めます。電源オフには localhost プロキシが必要です。</p>
     </div></div>`;
   }
@@ -3073,14 +3236,19 @@ function render(): void {
           ${renderCameraScanButton()}
           <button type="button" class="btn primary checkout-btn" id="btn-checkout" data-nav="checkout" ${itemCount === 0 ? "disabled" : ""}>お${R.kaikei()}</button>
         </div>
-        <div class="hintbar">
+        ${
+          isPhoneInputMode()
+            ? ""
+            : `<div class="hintbar">
           <span><kbd>A</kbd> ${R.kaikei()}</span>
           ${cartEditHints}
           <span><kbd>X</kbd> ${R.chudan()}</span>
           ${staffHint}
           <span><kbd>S</kbd> ${R.oto()}</span>
           <span><kbd>,</kbd> ${R.settei()}</span>
-        </div>
+        </div>`
+        }
+        ${renderSoftKeyBar()}
         <footer class="app-footer">
           ${renderAttribution()}
           ${renderInputModeControl({ id: "input-mode-footer", compact: true })}
@@ -3101,10 +3269,14 @@ function render(): void {
   wireSessionChrome();
   wireCheckoutUi();
   wireCameraScanButton();
+  wireSoftKeyBar();
+  wirePhoneCashNumpad();
   wirePadOpenUi();
   wireInputModeControls();
   wireAbortConfirmUi();
   wireShutdownConfirmUi();
+  wireClearConfirmUi();
+  wireErrorBackUi();
   wireRemoveLineUi();
   wireCashlessUi();
   wireAdminUi();
@@ -3132,6 +3304,26 @@ function wireAbortConfirmUi(): void {
   root.querySelector("#btn-abort-cancel")?.addEventListener("click", () => {
     void unlockAudio();
     cancelAbortConfirm();
+  });
+}
+
+function wireClearConfirmUi(): void {
+  if (state.screen.id !== "confirm-clear") return;
+  root.querySelector("#btn-clear-confirm")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("CLEAR");
+  });
+  root.querySelector("#btn-clear-cancel")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("UNDO");
+  });
+}
+
+function wireErrorBackUi(): void {
+  if (state.screen.id !== "error") return;
+  root.querySelector("#btn-error-back")?.addEventListener("click", () => {
+    void unlockAudio();
+    dispatchCommand("UNDO");
   });
 }
 

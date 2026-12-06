@@ -2063,3 +2063,90 @@ button.choice.choice-btn strong {
   font-size: 0.78rem;
   line-height: 1.4;
 }
+
+/* スマホモード: 下部ソフトキー／確認大ボタン／現金テンキー */
+.soft-key-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.4rem;
+  padding: 0.35rem 0 calc(0.2rem + env(safe-area-inset-bottom, 0px));
+  margin: 0.15rem 0 0.1rem;
+}
+
+.soft-key-bar .soft-key {
+  min-height: calc(2.75rem + var(--ruby-reserve));
+  padding: calc(0.45rem + var(--ruby-reserve) * 0.35) 0.4rem 0.45rem;
+  font-size: clamp(0.82rem, 2.8vw, 1rem);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.soft-key-bar .soft-key-warn {
+  color: var(--warn);
+  border-color: rgba(181, 71, 31, 0.35);
+}
+
+.soft-key-bar .soft-key-primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.phone-confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+  margin: 1rem 0 0.35rem;
+}
+
+.phone-confirm-actions .btn {
+  min-height: calc(3.4rem + var(--ruby-reserve));
+  font-size: clamp(1.05rem, 3.8vw, 1.35rem);
+  font-weight: 800;
+  padding: calc(0.7rem + var(--ruby-reserve) * 0.4) 0.75rem 0.75rem;
+}
+
+.phone-confirm-actions .btn.primary {
+  grid-column: 1 / -1;
+}
+
+.phone-cash-numpad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.35rem;
+}
+
+.phone-cash-numpad .soft-num {
+  min-height: 2.85rem;
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-cash-numpad .soft-num-enter {
+  font-size: clamp(0.9rem, 3vw, 1.05rem);
+}
+
+.input-mode-phone.register-shell .register-bottom {
+  gap: 0.4rem;
+  padding-bottom: 0.15rem;
+}
+
+.input-mode-phone .brand small {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.input-mode-phone.welcome-shell {
+  width: min(100%, 28rem);
+}
+
+.input-mode-phone .choices {
+  gap: 0.65rem;
+}
+
+.input-mode-phone button.choice.choice-btn {
+  min-height: calc(4.2rem + var(--ruby-reserve));
+  padding: calc(0.85rem + var(--ruby-reserve) * 0.35) 0.85rem 0.9rem;
+}
