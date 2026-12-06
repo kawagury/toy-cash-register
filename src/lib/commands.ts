@@ -30,6 +30,8 @@ export type AppCommand =
   | "CONFIRM"
   | "SETTINGS"
   | "SOUND"
+  /** 宅内プロキシの起動確認（桁欠け復旧・接続復旧用） */
+  | "PROXY:CHECK"
   | "BACKSPACE"
   | "ABORT"
   /** 電源オフ（確認ダイアログ→localhost proxy） */
@@ -53,6 +55,7 @@ const BASE_COMMANDS = [
   "CONFIRM",
   "SETTINGS",
   "SOUND",
+  "PROXY:CHECK",
   "BACKSPACE",
   "ABORT",
   "SHUTDOWN",
@@ -163,6 +166,12 @@ export const OPERATION_SHEET_LIST: {
   },
   { label: "お預かり確定／読取完了", cmd: "CONFIRM", key: "Enter", group: "action" },
   { label: "効果音", cmd: "SOUND", key: "S", group: "action" },
+  {
+    label: "プロキシ起動確認",
+    cmd: "PROXY:CHECK",
+    key: "（コード／パッド）",
+    group: "action",
+  },
   { label: "管理メニュー", cmd: "SETTINGS", key: ",", group: "action" },
   { label: "中断（確認→待ち受けへ）", cmd: "ABORT", key: "X", group: "action" },
   {

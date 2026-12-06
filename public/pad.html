@@ -88,6 +88,21 @@
       .status.warn {
         color: #ffd38a;
       }
+      .proxy-check {
+        margin-top: 0.25rem;
+        font: inherit;
+        font-size: clamp(0.62rem, 1.9vw, 0.75rem);
+        font-weight: 700;
+        padding: 0.28rem 0.55rem;
+        border-radius: 0.45rem;
+        border: 1px solid rgba(243, 255, 248, 0.35);
+        background: rgba(15, 68, 53, 0.55);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .proxy-check:active {
+        transform: translateY(1px);
+      }
       .numpad,
       .pad-grid {
         width: 100%;
@@ -221,6 +236,9 @@
         <h1>操作パッド</h1>
         <p class="hint">方向で枠移動 · テンキーで JAN · Enter で決定 · Esc で戻る</p>
         <p class="status" id="status">接続準備中…</p>
+        <button type="button" class="proxy-check" id="btn-proxy-check" tabindex="-1">
+          proxy確認
+        </button>
       </header>
       <div class="numpad" role="group" aria-label="テンキー">
         <button type="button" class="key key-num" data-hid="1" aria-label="1">1</button>
@@ -331,6 +349,24 @@
         function sendHid(key) {
           sendMsg({ v: 1, type: "hid", key: key, t: Date.now() });
         }
+
+        function sendProxyCheck() {
+          sendMsg({ v: 1, type: "proxy-check", t: Date.now() });
+          setStatus("本体へ proxy確認を送りました", "ok");
+        }
+
+        document
+          .getElementById("btn-proxy-check")
+          ?.addEventListener("pointerdown", function (e) {
+            e.preventDefault();
+            sendProxyCheck();
+            window.setTimeout(returnFocusToMain, 0);
+          });
+        document
+          .getElementById("btn-proxy-check")
+          ?.addEventListener("click", function (e) {
+            e.preventDefault();
+          });
 
         function returnFocusToMain() {
           try {

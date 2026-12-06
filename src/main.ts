@@ -727,20 +727,111 @@ function shouldBlockShortcutsForScanDraft(): boolean {
 
 /** プロキシ再接続などで全 remount すると、HID 連打中の桁が欠けることがある */
 function renderAvoidingScanInterrupt(): void {
-  if (
-    shouldBlockShortcutsForScanDraft() &&
-    (state.screen.id === "register" ||
-      state.screen.id === "idle" ||
-      state.screen.id === "member-scan" ||
-      state.screen.id === "error")
-  ) {
+  // バッファに1文字でもあれば remount しない（起動直後の proxy 完了レース対策）
+  if (hasScanDraft()) {
     const brandSmall = root.querySelector(".brand small");
-    if (brandSmall) {
-      brandSmall.textContent = state.statusNote;
-      return;
-    }
+    if (brandSmall) brandSmall.textContent = state.statusNote;
+    return;
   }
   render();
+}
+
+/** 接続復旧後、直前の仮商品があれば再照会する */
+async function retryEnrichLastProductIfNeeded(): Promise<void> {
+  const product = state.lastProduct;
+  if (!product?.provisional) return;
+  if (!state.settings.apiBaseUrl.trim()) return;
+  const updated = await enrichProduct(product.jan, state.settings);
+  if (!updated) return;
+  state.cart = updateLineProduct(state.cart, updated);
+  if (state.lastProduct?.jan === updated.jan) {
+    state.lastProduct = updated;
+    state.statusNote = "名前・価格を再取得しました";
+  }
+  if (state.screen.id === "error") return;
+  renderAvoidingScanInterrupt();
+}
+
+/**
+ * 起動確認（/health＋lookup）。管理ボタン・操作コード・パッドから共用。
+ * スキャナ入力中は全 remount しない。
+ */
+async function runProxyHealthCheck(opts?: {
+  /** 管理画面向けの長文メッセージを残す */
+  verbose?: boolean;
+}): Promise<boolean> {
+  const verbose = Boolean(opts?.verbose);
+  state.proxyHealth = {
+    status: "checking",
+    checkedAt: null,
+    checkedUrl: null,
+    yahoo: null,
+    certifi: null,
+    lookup: null,
+    error: null,
+  };
+  if (verbose) state.proxyGuideMessage = "";
+  renderAvoidingScanInterrupt();
+
+  const result = await checkProxyHealth(state.settings.apiBaseUrl);
+  const checkedAt = new Date().toISOString();
+  if (result.ok) {
+    applyLocalProxySettings(result.checkedUrl);
+    const certifi =
+      typeof result.certifi === "boolean" ? result.certifi : null;
+    state.proxyHealth = {
+      status: "ok",
+      checkedAt,
+      checkedUrl: result.checkedUrl,
+      yahoo: Boolean(result.yahoo),
+      certifi,
+      lookup: result.lookup === true,
+      error: null,
+    };
+    if (!result.yahoo) {
+      if (verbose) {
+        state.proxyGuideMessage =
+          "接続OK（/health と /api/lookup）。ただし Yahoo Client ID 未設定のため、一般 JAN の照会は失敗しやすいです。起動コマンドに Client ID を入れてプロキシを再起動してください。";
+      }
+      state.statusNote = "プロキシ接続（Yahoo 未設定）";
+    } else if (certifi === false) {
+      if (verbose) {
+        state.proxyGuideMessage =
+          "接続OK。Yahoo 利用時は certifi 未導入のため、Win/Pi では pip install -r local_proxy/requirements.txt 後に再起動を推奨します。";
+      }
+      state.statusNote = "プロキシに接続しました";
+    } else {
+      if (verbose) {
+        state.proxyGuideMessage =
+          "宅内API URL を保存し、外部DB補助を ON にしました（health＋lookup 確認済み）。";
+      }
+      state.statusNote = "プロキシに接続しました";
+    }
+    withSound(playSuccess);
+    renderAvoidingScanInterrupt();
+    void retryEnrichLastProductIfNeeded();
+    return true;
+  }
+
+  state.proxyHealth = {
+    status: "fail",
+    checkedAt,
+    checkedUrl: result.checkedUrl,
+    yahoo: typeof result.yahoo === "boolean" ? result.yahoo : null,
+    certifi: typeof result.certifi === "boolean" ? result.certifi : null,
+    lookup: result.lookup === false ? false : null,
+    error: result.error ?? "接続できませんでした",
+  };
+  if (verbose) {
+    state.proxyGuideMessage =
+      "ターミナルで起動コマンド（pip install 含む）を実行してから再試行してください。health だけ成功して lookup が失敗する場合は URL 末尾やプロキシ再起動を確認してください。";
+  } else {
+    state.statusNote = "プロキシに接続できませんでした";
+  }
+  withSound(playError);
+  renderAvoidingScanInterrupt();
+  scheduleProxyReconnect();
+  return false;
 }
 
 /**
@@ -1808,6 +1899,8 @@ function handleProductScan(raw: string): void {
           : proxyOk
             ? "商品情報を取得できませんでした（プロキシ照会または外部DB）"
             : "商品情報を取得できませんでした（プロキシ未接続または外部DB）";
+        // 未接続なら背面で再接続し、上がったら仮商品を再照会する
+        if (!proxyOk) scheduleProxyReconnect();
         // 照会失敗の status 更新でスキャン入力を潰さない
         if (state.screen.id !== "error") renderAvoidingScanInterrupt();
       }
@@ -2145,6 +2238,10 @@ function dispatchCommand(cmd: AppCommand): void {
         : "効果音オフ";
       if (state.settings.soundEnabled) playSuccess();
       render();
+      return;
+    }
+    case "PROXY:CHECK": {
+      void runProxyHealthCheck({ verbose: false });
       return;
     }
   }
@@ -3858,6 +3955,7 @@ function scheduleProxyReconnect(): void {
       ) {
         renderAvoidingScanInterrupt();
       }
+      void retryEnrichLastProductIfNeeded();
     })();
   }, delay);
 }
@@ -3992,64 +4090,7 @@ function wireProxyGuideUi(): void {
   });
 
   root.querySelector("#btn-proxy-health")?.addEventListener("click", () => {
-    void (async () => {
-      state.proxyGuideMessage = "";
-      // 確認中に前回の「接続成功」バッジ／詳細を残さない
-      state.proxyHealth = {
-        status: "checking",
-        checkedAt: null,
-        checkedUrl: null,
-        yahoo: null,
-        certifi: null,
-        lookup: null,
-        error: null,
-      };
-      render();
-      const result = await checkProxyHealth(state.settings.apiBaseUrl);
-      const checkedAt = new Date().toISOString();
-      if (result.ok) {
-        applyLocalProxySettings(result.checkedUrl);
-        const certifi =
-          typeof result.certifi === "boolean" ? result.certifi : null;
-        state.proxyHealth = {
-          status: "ok",
-          checkedAt,
-          checkedUrl: result.checkedUrl,
-          yahoo: Boolean(result.yahoo),
-          certifi,
-          lookup: result.lookup === true,
-          error: null,
-        };
-        if (!result.yahoo) {
-          state.proxyGuideMessage =
-            "接続OK（/health と /api/lookup）。ただし Yahoo Client ID 未設定のため、一般 JAN の照会は失敗しやすいです。起動コマンドに Client ID を入れてプロキシを再起動してください。";
-          state.statusNote = "プロキシ接続（Yahoo 未設定）";
-        } else if (certifi === false) {
-          state.proxyGuideMessage =
-            "接続OK。Yahoo 利用時は certifi 未導入のため、Win/Pi では pip install -r local_proxy/requirements.txt 後に再起動を推奨します。";
-          state.statusNote = "プロキシに接続しました";
-        } else {
-          state.proxyGuideMessage =
-            "宅内API URL を保存し、外部DB補助を ON にしました（health＋lookup 確認済み）。";
-          state.statusNote = "プロキシに接続しました";
-        }
-        withSound(playSuccess);
-      } else {
-        state.proxyHealth = {
-          status: "fail",
-          checkedAt,
-          checkedUrl: result.checkedUrl,
-          yahoo: typeof result.yahoo === "boolean" ? result.yahoo : null,
-          certifi: typeof result.certifi === "boolean" ? result.certifi : null,
-          lookup: result.lookup === false ? false : null,
-          error: result.error ?? "接続できませんでした",
-        };
-        state.proxyGuideMessage =
-          "ターミナルで起動コマンド（pip install 含む）を実行してから再試行してください。health だけ成功して lookup が失敗する場合は URL 末尾やプロキシ再起動を確認してください。";
-        withSound(playError);
-      }
-      render();
-    })();
+    void runProxyHealthCheck({ verbose: true });
   });
 }
 
@@ -4104,6 +4145,9 @@ async function boot(): Promise<void> {
     onHid: (key) => {
       handlePadHid(key);
     },
+    onProxyCheck: () => {
+      void runProxyHealthCheck({ verbose: false });
+    },
     // 別モニタのパッドキオスクは BroadcastChannel が届かないため proxy バスも購読
     proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,
   });
@@ -4111,8 +4155,11 @@ async function boot(): Promise<void> {
   // 画面を先に出す（スマホで localhost proxy 待ちが数秒〜十数秒固まらないように）
   render();
   void tryAutoConnectProxy().then(() => {
-    // 待受／管理なら接続表示を反映。会計中は設定だけ更新済みなので再描画しない
-    if (state.screen.id === "idle" || isAdminScreen()) render();
+    // 待受／管理なら接続表示を反映。スキャナ入力中の remount は桁欠けになるので避ける
+    if (state.screen.id === "idle" || isAdminScreen()) {
+      renderAvoidingScanInterrupt();
+    }
+    void retryEnrichLastProductIfNeeded();
   });
 }
 

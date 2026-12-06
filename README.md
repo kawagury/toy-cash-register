@@ -11,7 +11,7 @@
 
 ## バージョン
 
-現行: **0.21.3**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.21.4**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -191,6 +191,7 @@ TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
 | `2`（方式選択） | `TCR:CMD:PAY:MPM` | カメラで読み取り（画面にコード表示→客のカメラ） |
 | `Enter` | `TCR:CMD:CONFIRM` | お預かり確定／カメラ読取「読み取りました」／ありがとう画面の解除 |
 | `S` | `TCR:CMD:SOUND` | 効果音 ON/OFF |
+| （コード／パッド） | `TCR:CMD:PROXY:CHECK` | 宅内プロキシ起動確認（接続復旧。パッドの「proxy確認」からも可） |
 | `,` | `TCR:CMD:SETTINGS` | 管理メニュー（セルフレジでは店員アシスト解除にもなる） |
 | `X` | `TCR:CMD:ABORT` | 中断（確認ダイアログ→はい／いいえ） |
 | （コード） | `TCR:CMD:SHUTDOWN` | シャットダウン（TOP可。確認→Enter／再読取ではい・Esc でいいえ。失敗はダイアログ内。localhost proxy 必須） |
