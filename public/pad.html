@@ -93,6 +93,9 @@
       .status.warn {
         color: #ffd38a;
       }
+      .status.fail {
+        color: #ffb4a0;
+      }
       .proxy-check {
         margin-top: 0.25rem;
         font: inherit;
@@ -104,6 +107,10 @@
         background: rgba(15, 68, 53, 0.55);
         color: var(--ink);
         cursor: pointer;
+      }
+      .proxy-check:disabled {
+        opacity: 0.55;
+        cursor: wait;
       }
       .proxy-check:active {
         transform: translateY(1px);
@@ -355,9 +362,72 @@
           sendMsg({ v: 1, type: "hid", key: key, t: Date.now() });
         }
 
+        /**
+         * パッド自身で /health を確認してから本体へも依頼する。
+         * （未起動時は /api/pad 中継が空振りしやすいため、結果はここで出す）
+         */
         function sendProxyCheck() {
-          sendMsg({ v: 1, type: "proxy-check", t: Date.now() });
-          setStatus("本体へ proxy確認を送りました", "ok");
+          var btn = document.getElementById("btn-proxy-check");
+          if (btn) btn.disabled = true;
+          setStatus("proxy を確認中…", "warn");
+
+          var healthUrl = proxyBase + "health";
+          var finished = false;
+          function finish(text, kind) {
+            if (finished) return;
+            finished = true;
+            setStatus(text, kind);
+            if (btn) btn.disabled = false;
+            // 本体側の状態更新も依頼（届く経路があれば）
+            sendMsg({ v: 1, type: "proxy-check", t: Date.now() });
+            window.setTimeout(returnFocusToMain, 0);
+          }
+
+          var ctrl = null;
+          var timer = window.setTimeout(function () {
+            if (ctrl) {
+              try {
+                ctrl.abort();
+              } catch (e) {
+                /* ignore */
+              }
+            }
+            finish("proxy 応答なし（未起動の可能性）", "fail");
+          }, 4000);
+
+          try {
+            ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+            fetch(healthUrl, {
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: ctrl ? ctrl.signal : undefined,
+            })
+              .then(function (res) {
+                window.clearTimeout(timer);
+                if (!res.ok) {
+                  finish("proxy に届きません（HTTP " + res.status + "）", "fail");
+                  return null;
+                }
+                return res.json();
+              })
+              .then(function (data) {
+                if (data == null) return;
+                if (data && data.ok) {
+                  var yahooNote =
+                    data.yahoo === false ? "（Yahooなし）" : "";
+                  finish("proxy 接続OK" + yahooNote + " · 本体にも確認を送りました", "ok");
+                } else {
+                  finish("proxy 応答が ok ではありません", "fail");
+                }
+              })
+              .catch(function () {
+                window.clearTimeout(timer);
+                finish("proxy 未起動または届かない", "fail");
+              });
+          } catch (e) {
+            window.clearTimeout(timer);
+            finish("proxy 確認に失敗しました", "fail");
+          }
         }
 
         document
@@ -365,7 +435,6 @@
           ?.addEventListener("pointerdown", function (e) {
             e.preventDefault();
             sendProxyCheck();
-            window.setTimeout(returnFocusToMain, 0);
           });
         document
           .getElementById("btn-proxy-check")

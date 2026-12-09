@@ -82,6 +82,88 @@ body {
   color: var(--ink-soft);
 }
 
+/* 起動時 proxy 準備ゲート（全画面案内） */
+.boot-ready-panel {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 1.25rem 1rem;
+}
+
+.boot-ready-panel h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 4.5vw + 0.6vh, 2.35rem);
+  line-height: 1.35;
+}
+
+.boot-ready-panel .lead {
+  margin: 0;
+  max-width: 28rem;
+}
+
+.boot-ready-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+  margin-top: 0.35rem;
+}
+
+.boot-ready-start {
+  min-width: min(16rem, 80vw);
+  min-height: 4.2rem;
+}
+
+.boot-ready-adult-hint {
+  font-size: 0.82rem;
+  max-width: 28rem;
+}
+
+.boot-ready-pulse {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  border: 0.28rem solid rgba(26, 107, 82, 0.22);
+  border-top-color: var(--accent);
+  animation: boot-ready-spin 0.9s linear infinite;
+}
+
+.boot-ready-ok-mark {
+  margin: 0;
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 1.7rem;
+  font-weight: 800;
+  color: #f3fff8;
+  background: var(--accent);
+  box-shadow: 0 0.35rem 0 rgba(15, 68, 53, 0.28);
+  animation: boot-ready-pop 0.45s ease-out;
+}
+
+@keyframes boot-ready-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes boot-ready-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0.4;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 .welcome-shell {
   grid-template-rows: auto 1fr auto;
   align-items: stretch;
