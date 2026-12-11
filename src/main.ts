@@ -108,8 +108,12 @@ import {
 
 type AdminTab = "settings" | "master" | "history";
 
+type BootReadyPhase = "checking" | "ready" | "timeout";
+
 type Screen =
   | { id: "idle" }
+  /** 起動時: proxy 準備完了まで操作を止める全画面案内 */
+  | { id: "boot-ready"; phase: BootReadyPhase }
   | { id: "member-ask" }
   | { id: "member-scan" }
   | { id: "register" }
@@ -210,8 +214,13 @@ const state: AppState = {
   },
 };
 
+/** 起動時 proxy ゲートの上限（既存の背面リトライ枠に合わせた目安） */
+const PROXY_READY_GATE_MS = 30_000;
+
 /** 管理メニューを開く直前の画面（Esc で戻る先） */
 let screenBeforeAdmin: Screen | null = null;
+/** 起動ゲート用タイマー（成功／解除でクリア） */
+let proxyReadyGateTimer: number | null = null;
 /** いま DOM に出ている管理タブ（state 更新後のパッチでも旧タブを知るため） */
 let adminDomTab: AdminTab | null = null;
 /** タブごとのスクロール位置（切替後も戻せるようにする） */
@@ -472,6 +481,7 @@ function screenNavKey(): string {
   if (s.id === "confirm-shutdown") return `confirm-shutdown`;
   if (s.id === "staff-call") return `staff-call`;
   if (s.id === "remove-line") return `remove-line`;
+  if (s.id === "boot-ready") return `boot-ready:${s.phase}`;
   // 空↔商品ありでお会計の enabled が変わるので、初期枠を取り直す
   if (s.id === "register") {
     return state.cart.lines.length === 0 ? "register:empty" : "register:ready";
@@ -502,6 +512,14 @@ function preferredForwardNavIndex(targets: HTMLElement[]): number {
     if (mybag >= 0) return mybag;
     const bag = find((el) => el.id === "btn-start-bag");
     if (bag >= 0) return bag;
+  }
+  if (id === "boot-ready") {
+    const start = find((el) => el.id === "btn-boot-start");
+    if (start >= 0) return start;
+    const provisional = find((el) => el.id === "btn-boot-provisional");
+    if (provisional >= 0) return provisional;
+    const retry = find((el) => el.id === "btn-boot-retry");
+    if (retry >= 0) return retry;
   }
   if (id === "register") {
     // 空カートで disabled でも枠はお会計へ（中断に落ちない）
@@ -635,6 +653,7 @@ function handleEnterAction(): void {
   if (activateHighlighted()) return;
   if (
     state.screen.id === "idle" ||
+    state.screen.id === "boot-ready" ||
     state.screen.id === "thanks" ||
     state.screen.id === "cash" ||
     state.screen.id === "confirm-clear" ||
@@ -761,6 +780,8 @@ async function runProxyHealthCheck(opts?: {
   verbose?: boolean;
 }): Promise<boolean> {
   const verbose = Boolean(opts?.verbose);
+  // 手動再確認では背面リトライ枠をやり直す
+  resetProxyReconnectSchedule();
   state.proxyHealth = {
     status: "checking",
     checkedAt: null,
@@ -771,6 +792,12 @@ async function runProxyHealthCheck(opts?: {
     error: null,
   };
   if (verbose) state.proxyGuideMessage = "";
+  if (isBootReadyScreen() && state.screen.id === "boot-ready") {
+    // タイムアウト画面からの再確認中は checking 表示に戻す
+    if (state.screen.phase !== "ready") {
+      state.screen = { id: "boot-ready", phase: "checking" };
+    }
+  }
   renderAvoidingScanInterrupt();
 
   const result = await checkProxyHealth(state.settings.apiBaseUrl);
@@ -808,7 +835,11 @@ async function runProxyHealthCheck(opts?: {
       state.statusNote = "プロキシに接続しました";
     }
     withSound(playSuccess);
-    renderAvoidingScanInterrupt();
+    if (isBootReadyScreen()) {
+      promoteBootReadyIfNeeded();
+    } else {
+      renderAvoidingScanInterrupt();
+    }
     void retryEnrichLastProductIfNeeded();
     return true;
   }
@@ -829,7 +860,20 @@ async function runProxyHealthCheck(opts?: {
     state.statusNote = "プロキシに接続できませんでした";
   }
   withSound(playError);
-  renderAvoidingScanInterrupt();
+  if (isBootReadyScreen()) {
+    // 手動再確認でゲートタイマーが無い場合はすぐ timeout に戻す
+    if (
+      state.screen.id === "boot-ready" &&
+      state.screen.phase === "checking" &&
+      proxyReadyGateTimer == null
+    ) {
+      showBootReadyTimeout();
+    } else {
+      renderAvoidingScanInterrupt();
+    }
+  } else {
+    renderAvoidingScanInterrupt();
+  }
   scheduleProxyReconnect();
   return false;
 }
@@ -1139,6 +1183,14 @@ function skipPointCardScan(): void {
 /** 待ち受けへ戻る。中断操作では確認ダイアログ（はい／いいえ）を出す。 */
 function requestAbort(): void {
   const screen = state.screen;
+  if (screen.id === "boot-ready") {
+    state.statusNote =
+      screen.phase === "checking"
+        ? "準備中は中断できません（設定は , キー）"
+        : "準備画面では中断できません（はじめる／仮の商品で進んでください）";
+    render();
+    return;
+  }
   if (screen.id === "idle") {
     // 無反応に見えないよう案内する（待ち受けでは中断する会計がない）
     state.statusNote = "待ち受け中は中断できません（シャットダウンは TCR:CMD:SHUTDOWN）";
@@ -1296,6 +1348,7 @@ function canShowAbortButton(): boolean {
   // 確認・行選択中は本体の中断ボタンを隠す（オーバーレイ操作に集中）
   return (
     id !== "idle" &&
+    id !== "boot-ready" &&
     id !== "staff-call" &&
     id !== "thanks" &&
     id !== "confirm-abort" &&
@@ -1308,7 +1361,12 @@ function canShowAbortButton(): boolean {
 function canShowStaffCallButton(): boolean {
   if (!state.settings.selfCheckoutMode) return false;
   const id = state.screen.id;
-  return id !== "staff-call" && id !== "admin" && id !== "thanks";
+  return (
+    id !== "staff-call" &&
+    id !== "admin" &&
+    id !== "thanks" &&
+    id !== "boot-ready"
+  );
 }
 
 function renderSessionChrome(): string {
@@ -1360,8 +1418,8 @@ function renderSoftKeyBar(): string {
   const keys: SoftBtn[] = [];
   const push = (b: SoftBtn) => keys.push(b);
 
-  // 戻る（UNDO）: 待受以外
-  if (id !== "idle") {
+  // 戻る（UNDO）: 待受・起動ゲート以外
+  if (id !== "idle" && id !== "boot-ready") {
     push({ key: "undo", label: R.modoru(), cmd: "UNDO" });
   }
 
@@ -1973,6 +2031,16 @@ function dispatchCommand(cmd: AppCommand): void {
 
   switch (cmd) {
     case "START": {
+      if (screen.id === "boot-ready") {
+        if (screen.phase === "ready") {
+          dismissBootReadyGate();
+        } else if (screen.phase === "timeout") {
+          dismissBootReadyGate(
+            "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+          );
+        }
+        return;
+      }
       if (screen.id === "idle") startSession();
       return;
     }
@@ -2167,6 +2235,16 @@ function dispatchCommand(cmd: AppCommand): void {
         dismissError();
         return;
       }
+      if (screen.id === "boot-ready") {
+        if (screen.phase === "ready") {
+          dismissBootReadyGate();
+        } else if (screen.phase === "timeout") {
+          dismissBootReadyGate(
+            "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+          );
+        }
+        return;
+      }
       if (screen.id === "idle") {
         startSession();
       } else if (screen.id === "thanks") {
@@ -2241,6 +2319,10 @@ function dispatchCommand(cmd: AppCommand): void {
       return;
     }
     case "PROXY:CHECK": {
+      if (screen.id === "boot-ready" && screen.phase === "checking") {
+        // ゲート中は自動確認を優先（二重表示を避ける）
+        return;
+      }
       void runProxyHealthCheck({ verbose: false });
       return;
     }
@@ -2965,6 +3047,7 @@ function isWelcomeScreen(): boolean {
   const id = state.screen.id;
   return (
     id === "idle" ||
+    id === "boot-ready" ||
     id === "member-ask" ||
     id === "member-scan" ||
     id === "staff-call" ||
@@ -2972,18 +3055,99 @@ function isWelcomeScreen(): boolean {
   );
 }
 
+function clearProxyReadyGateTimer(): void {
+  if (proxyReadyGateTimer != null) {
+    window.clearTimeout(proxyReadyGateTimer);
+    proxyReadyGateTimer = null;
+  }
+}
+
+/** 起動ゲート中か（管理から戻ったあとも含む） */
+function isBootReadyScreen(): boolean {
+  return state.screen.id === "boot-ready";
+}
+
+/** proxy 成功を起動ゲートへ反映。ゲート外では何もしない */
+function promoteBootReadyIfNeeded(): void {
+  if (!isBootReadyScreen()) return;
+  clearProxyReadyGateTimer();
+  if (state.screen.id === "boot-ready" && state.screen.phase === "ready") {
+    renderAvoidingScanInterrupt();
+    return;
+  }
+  state.statusNote = "プロキシに接続しました";
+  setScreen({ id: "boot-ready", phase: "ready" });
+}
+
+/** タイムアウト後も再確認できるようにゲート画面へ戻す */
+function showBootReadyTimeout(): void {
+  if (!isBootReadyScreen()) return;
+  if (state.screen.id === "boot-ready" && state.screen.phase === "ready") {
+    return;
+  }
+  state.statusNote = "プロキシにまだつながっていません";
+  setScreen({ id: "boot-ready", phase: "timeout" });
+}
+
+/** ゲート解除して通常の待受へ（以降の goIdle では再ゲートしない） */
+function dismissBootReadyGate(note?: string): void {
+  clearProxyReadyGateTimer();
+  if (note) state.statusNote = note;
+  else state.statusNote = idleGuideText(state.settings).statusNote;
+  state.screen = { id: "idle" };
+  render();
+  focusScan();
+}
+
 function inputModeShellClass(): string {
   return isPhoneInputMode() ? "input-mode-phone" : "input-mode-pc";
+}
+
+function renderBootReadyPanel(phase: BootReadyPhase): string {
+  if (phase === "checking") {
+    return `<div class="welcome-panel boot-ready-panel viewport-center-panel" role="status" aria-live="polite">
+        <p class="brand-mark">ToyCashRegister</p>
+        <p class="boot-ready-pulse" aria-hidden="true"></p>
+        <h1>${R.tsunagaruWoMatsu()}</h1>
+        <p class="lead">バーコード照会の準備を確認しています</p>
+        <p class="lead muted">しばらくお待ちください（最大約30秒）</p>
+        <p class="lead muted boot-ready-adult-hint">${R.kanri()}キー <kbd>,</kbd> で設定を開けます</p>
+      </div>`;
+  }
+  if (phase === "ready") {
+    return `<div class="welcome-panel boot-ready-panel viewport-center-panel">
+        <p class="brand-mark">ToyCashRegister</p>
+        <p class="boot-ready-ok-mark" aria-hidden="true">✓</p>
+        <h1>${R.junbiOk()}</h1>
+        <p class="lead">つながったので遊べます</p>
+        <div class="welcome-actions boot-ready-actions">
+          <button type="button" class="btn primary start-btn boot-ready-start" id="btn-boot-start" data-nav="boot-start"><span class="start-btn-label">${R.hajimeru()}</span></button>
+        </div>
+        <p class="lead muted">Enter · ${R.sousa()}コード <code>TCR:CMD:START</code></p>
+      </div>`;
+  }
+  return `<div class="welcome-panel boot-ready-panel viewport-center-panel">
+      <p class="brand-mark">ToyCashRegister</p>
+      <h1>${R.madaTsunagatteInai()}</h1>
+      <p class="lead">${R.kariShouhin()}なら今から遊べます</p>
+      <div class="welcome-actions boot-ready-actions">
+        <button type="button" class="btn primary start-btn boot-ready-start" id="btn-boot-provisional" data-nav="boot-provisional"><span class="start-btn-label">${R.kariDeAsobu()}</span></button>
+        <button type="button" class="btn" id="btn-boot-retry" data-nav="boot-retry">${R.mouIchidoKakunin()}</button>
+      </div>
+      <p class="lead muted boot-ready-adult-hint">つながっていないときは ${R.kanri()}（<kbd>,</kbd>）の設定で起動確認できます。<br />proxy を起動したあとは、パッドの proxy確認でもう一度できます。</p>
+    </div>`;
 }
 
 function renderWelcome(): void {
   const s = state.screen;
   const shellClass =
-    s.id === "thanks"
+    s.id === "thanks" || s.id === "boot-ready"
       ? `shell welcome-shell welcome-shell-center ${inputModeShellClass()}`
       : `shell welcome-shell ${inputModeShellClass()}`;
   let body = "";
-  if (s.id === "idle") {
+  if (s.id === "boot-ready") {
+    body = renderBootReadyPanel(s.phase);
+  } else if (s.id === "idle") {
     const guide = idleGuideText(state.settings);
     const guideBlock = guide.panelHtml
       ? `<p class="idle-guide">${guide.panelHtml}</p>`
@@ -3076,8 +3240,9 @@ function renderWelcome(): void {
   }
 
   const chrome =
-    s.id === "thanks" ? "" : renderSessionChrome();
-  const cameraBtn = renderCameraScanButton();
+    s.id === "thanks" || s.id === "boot-ready" ? "" : renderSessionChrome();
+  const cameraBtn =
+    s.id === "boot-ready" ? "" : renderCameraScanButton();
   root.innerHTML = `
     <div class="${shellClass}">
       ${chrome}
@@ -3106,6 +3271,20 @@ function renderWelcome(): void {
 }
 
 function wireWelcomeUi(): void {
+  root.querySelector("#btn-boot-start")?.addEventListener("click", () => {
+    void unlockAudio();
+    dismissBootReadyGate();
+  });
+  root.querySelector("#btn-boot-provisional")?.addEventListener("click", () => {
+    void unlockAudio();
+    dismissBootReadyGate(
+      "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+    );
+  });
+  root.querySelector("#btn-boot-retry")?.addEventListener("click", () => {
+    void unlockAudio();
+    void runProxyHealthCheck({ verbose: false });
+  });
   root.querySelector("#btn-start-bag")?.addEventListener("click", () => {
     void unlockAudio();
     startSession({ withBag: true });
@@ -3853,7 +4032,7 @@ function applyLocalProxySettings(url: string): void {
  * リロード時、既に起動中の宅内プロキシへ自動接続を試みる（health＋lookup）。
  * 初回は短く試し、失敗時は背面リトライ（Pi で proxy が後から上がるケース）。
  */
-async function tryAutoConnectProxy(): Promise<void> {
+async function tryAutoConnectProxy(): Promise<boolean> {
   const hadUrl = Boolean(state.settings.apiBaseUrl.trim());
   // 確認中は前回の成功表示を残さない（キャッシュ／楽観の誤表示を防ぐ）
   state.proxyHealth = {
@@ -3886,10 +4065,9 @@ async function tryAutoConnectProxy(): Promise<void> {
       lookup: result.lookup === false ? false : null,
       error: result.error ?? "接続できませんでした",
     };
-    // 起動時の失敗は静かに（管理画面の手動確認用に状態だけ残す）。
-    // 後から proxy が上がった場合に備え、背面で再試行する。
+    // 起動ゲート中は静かに背面リトライ。ゲート外でも遅延起動に備える。
     scheduleProxyReconnect();
-    return;
+    return false;
   }
   applyLocalProxySettings(result.checkedUrl);
   const certifi = typeof result.certifi === "boolean" ? result.certifi : null;
@@ -3910,12 +4088,21 @@ async function tryAutoConnectProxy(): Promise<void> {
     state.statusNote =
       "プロキシ接続中（Yahoo Client ID 未設定のため JAN 照会が失敗しやすいです）";
   }
+  return true;
 }
 
 /** 起動時に失敗したあとも、proxy 遅延起動に合わせて数回だけ再接続を試す */
 let proxyReconnectTimer: number | null = null;
 let proxyReconnectAttempts = 0;
 const PROXY_RECONNECT_DELAYS_MS = [1000, 2000, 3000, 5000, 5000, 8000];
+
+function resetProxyReconnectSchedule(): void {
+  if (proxyReconnectTimer != null) {
+    window.clearTimeout(proxyReconnectTimer);
+    proxyReconnectTimer = null;
+  }
+  proxyReconnectAttempts = 0;
+}
 
 function scheduleProxyReconnect(): void {
   if (proxyReconnectTimer != null) return;
@@ -3946,9 +4133,11 @@ function scheduleProxyReconnect(): void {
       state.statusNote = result.yahoo
         ? "宅内プロキシに接続しました（遅延起動）"
         : "宅内プロキシに接続（Yahoo Client ID 未設定のため照会は弱いことがあります）";
-      // 待ち受け／管理／スキャンなら接続表示を更新
-      // スキャナ連打中の全 remount は桁欠けの原因になるので避ける
-      if (
+      if (isBootReadyScreen()) {
+        promoteBootReadyIfNeeded();
+      } else if (
+        // 待ち受け／管理／スキャンなら接続表示を更新
+        // スキャナ連打中の全 remount は桁欠けの原因になるので避ける
         state.screen.id === "idle" ||
         state.screen.id === "admin" ||
         state.screen.id === "register"
@@ -4114,12 +4303,45 @@ function renderBootLoading(): void {
   `;
 }
 
+async function startProxyReadyGate(): Promise<void> {
+  clearProxyReadyGateTimer();
+  resetProxyReconnectSchedule();
+  state.statusNote = "プロキシの起動を確認しています";
+  state.screen = { id: "boot-ready", phase: "checking" };
+  render();
+
+  proxyReadyGateTimer = window.setTimeout(() => {
+    proxyReadyGateTimer = null;
+    if (
+      state.screen.id === "boot-ready" &&
+      state.screen.phase === "checking" &&
+      state.proxyHealth.status !== "ok"
+    ) {
+      showBootReadyTimeout();
+    }
+  }, PROXY_READY_GATE_MS);
+
+  const ok = await tryAutoConnectProxy();
+  if (ok) {
+    promoteBootReadyIfNeeded();
+    void retryEnrichLastProductIfNeeded();
+    return;
+  }
+  // 失敗時は背面リトライ継続。上限で timeout 画面へ。
+  if (
+    state.screen.id === "boot-ready" &&
+    state.screen.phase === "checking"
+  ) {
+    renderAvoidingScanInterrupt();
+  }
+}
+
 async function boot(): Promise<void> {
   renderBootLoading();
   await initStorage();
   seedDemoProducts();
   state.settings = loadSettings();
-  state.statusNote = idleGuideText(state.settings).statusNote;
+  state.statusNote = "プロキシの起動を確認しています";
 
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("click", (e) => {
@@ -4146,21 +4368,21 @@ async function boot(): Promise<void> {
       handlePadHid(key);
     },
     onProxyCheck: () => {
+      // 起動ゲートの自動確認中は二重実行しない
+      if (
+        state.screen.id === "boot-ready" &&
+        state.screen.phase === "checking"
+      ) {
+        return;
+      }
       void runProxyHealthCheck({ verbose: false });
     },
     // 別モニタのパッドキオスクは BroadcastChannel が届かないため proxy バスも購読
     proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,
   });
 
-  // 画面を先に出す（スマホで localhost proxy 待ちが数秒〜十数秒固まらないように）
-  render();
-  void tryAutoConnectProxy().then(() => {
-    // 待受／管理なら接続表示を反映。スキャナ入力中の remount は桁欠けになるので避ける
-    if (state.screen.id === "idle" || isAdminScreen()) {
-      renderAvoidingScanInterrupt();
-    }
-    void retryEnrichLastProductIfNeeded();
-  });
+  // 操作はゲート解除まで止め、proxy 待ちは全画面案内で見せる
+  await startProxyReadyGate();
 }
 
 void boot();
