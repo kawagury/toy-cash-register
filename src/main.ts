@@ -3141,9 +3141,11 @@ function renderBootReadyPanel(phase: BootReadyPhase): string {
 function renderWelcome(): void {
   const s = state.screen;
   const shellClass =
-    s.id === "thanks" || s.id === "boot-ready"
+    s.id === "thanks"
       ? `shell welcome-shell welcome-shell-center ${inputModeShellClass()}`
-      : `shell welcome-shell ${inputModeShellClass()}`;
+      : s.id === "boot-ready"
+        ? `shell welcome-shell boot-ready-shell ${inputModeShellClass()}`
+        : `shell welcome-shell ${inputModeShellClass()}`;
   let body = "";
   if (s.id === "boot-ready") {
     body = renderBootReadyPanel(s.phase);
