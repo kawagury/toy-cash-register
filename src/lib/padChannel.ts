@@ -46,11 +46,19 @@ export type PadProxyCheckMessage = {
   t: number;
 };
 
+/** パッド画面が起動し、本体へ届く経路があることの通知 */
+export type PadReadyMessage = {
+  v: 1;
+  type: "pad-ready";
+  t: number;
+};
+
 export type PadMessage =
   | PadKeyMessage
   | PadFocusMainMessage
   | PadHidMessage
-  | PadProxyCheckMessage;
+  | PadProxyCheckMessage
+  | PadReadyMessage;
 
 const PAD_KEYS = new Set<string>([
   "ArrowUp",
@@ -85,6 +93,9 @@ function parsePadMessage(raw: unknown): PadMessage | null {
   }
   if (m.type === "proxy-check") {
     return { v: 1, type: "proxy-check", t: Number(m.t) || Date.now() };
+  }
+  if (m.type === "pad-ready") {
+    return { v: 1, type: "pad-ready", t: Number(m.t) || Date.now() };
   }
   if (m.type === "hid") {
     const hid = m as Partial<PadHidMessage>;
@@ -140,6 +151,8 @@ export type PadSubscriptionHandlers = {
   onHid?: (key: string) => void;
   /** パッドからプロキシ起動確認 */
   onProxyCheck?: () => void;
+  /** パッド起動通知（往復確認） */
+  onPadReady?: () => void;
   /**
    * 別キオスク連携用 local_proxy ベース URL。
    * 空／未指定なら既定 127.0.0.1:8787（失敗しても BroadcastChannel は動く）。
@@ -165,6 +178,7 @@ export function subscribePadKeys(
   let lastFocusT = 0;
   let lastHidT = 0;
   let lastProxyCheckT = 0;
+  let lastPadReadyT = 0;
   let channel: BroadcastChannel | null = null;
   let stopped = false;
   let padSince = 0;
@@ -181,6 +195,12 @@ export function subscribePadKeys(
       if (msg.t <= lastProxyCheckT) return;
       lastProxyCheckT = msg.t;
       handlers.onProxyCheck?.();
+      return;
+    }
+    if (msg.type === "pad-ready") {
+      if (msg.t <= lastPadReadyT) return;
+      lastPadReadyT = msg.t;
+      handlers.onPadReady?.();
       return;
     }
     if (msg.type === "hid") {

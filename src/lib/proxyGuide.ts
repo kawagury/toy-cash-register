@@ -152,6 +152,27 @@ export function normalizeProxyBaseUrl(apiBaseUrl: string): string {
   return (apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL).replace(/\/?$/, "/");
 }
 
+/** 実スキャンと同じ待ちに寄せた lookup タイムアウト */
+export const PROXY_LOOKUP_WARMUP_TIMEOUT_MS = 25_000;
+
+/**
+ * 起動ウォームアップ用の既知コード。
+ * デモ JAN は外部 DB に無いことがあるので、実在しやすい ISBN／JAN を使う。
+ */
+export const LOOKUP_WARMUP_ISBN = "9784101010014";
+export const LOOKUP_WARMUP_JANS = [
+  "4902102072618",
+  "4909411074036",
+  "4901777018891",
+] as const;
+
+export type ProxyLookupProbeResult = {
+  ok: boolean;
+  status?: number;
+  name?: string;
+  error?: string;
+};
+
 /**
  * GET /api/lookup の疎通確認。
  * 商品ヒット有無は問わず、200 / 404 ならエンドポイント到達とみなす。
@@ -159,25 +180,76 @@ export function normalizeProxyBaseUrl(apiBaseUrl: string): string {
 export async function checkProxyLookup(
   apiBaseUrl: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  const probe = await probeProxyLookup(
+    apiBaseUrl,
+    "4901234567894",
+    8000,
+  );
+  if (probe.status === 200 || probe.status === 404) {
+    return { ok: true };
+  }
+  return { ok: false, error: probe.error ?? "lookup に接続できませんでした" };
+}
+
+/** 1件の lookup。到達確認とウォームアップで共用 */
+export async function probeProxyLookup(
+  apiBaseUrl: string,
+  jan: string,
+  timeoutMs = PROXY_LOOKUP_WARMUP_TIMEOUT_MS,
+): Promise<ProxyLookupProbeResult> {
   const base = normalizeProxyBaseUrl(apiBaseUrl);
   try {
-    // `/api/lookup` 絶対パスにしない（ベースにパスがあるとき health とズレる）
     const url = new URL("api/lookup", base);
-    url.searchParams.set("jan", "4901234567894");
+    url.searchParams.set("jan", jan);
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
       cache: "no-store",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    if (res.status === 200 || res.status === 404) {
-      return { ok: true };
+    if (res.status === 404) {
+      return { ok: false, status: 404, error: "商品が見つかりませんでした" };
     }
-    return { ok: false, error: `lookup HTTP ${res.status}` };
+    if (res.status !== 200) {
+      return { ok: false, status: res.status, error: `lookup HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as { name?: string };
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    if (!name) {
+      return { ok: false, status: 200, error: "lookup 応答に商品名がありません" };
+    }
+    return { ok: true, status: 200, name };
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "lookup に接続できませんでした";
     return { ok: false, error: message };
   }
+}
+
+/**
+ * 実在しやすいコードで 200＋商品名が返るまで試す。
+ * Yahoo ありは JAN を先に、なしは ISBN（書籍 API）を先にする。
+ */
+export async function warmupProxyLookup(
+  apiBaseUrl: string,
+  yahoo: boolean,
+): Promise<ProxyLookupProbeResult & { jan?: string }> {
+  const codes = yahoo
+    ? [...LOOKUP_WARMUP_JANS, LOOKUP_WARMUP_ISBN]
+    : [LOOKUP_WARMUP_ISBN, ...LOOKUP_WARMUP_JANS];
+  let lastError = "照会の準備確認に失敗しました";
+  for (let i = 0; i < codes.length; i++) {
+    const jan = codes[i]!;
+    // 初回は実スキャン並みに待ち、以降は短く打ち切る
+    const timeoutMs = i === 0 ? PROXY_LOOKUP_WARMUP_TIMEOUT_MS : 12_000;
+    const probe = await probeProxyLookup(apiBaseUrl, jan, timeoutMs);
+    if (probe.ok) return { ...probe, jan };
+    lastError = probe.error ?? lastError;
+    // 接続自体が死んでいるときは残りのコードを待たない
+    if (probe.status == null) {
+      return { ok: false, error: lastError, jan };
+    }
+  }
+  return { ok: false, error: lastError };
 }
 
 /** 設定URL（空なら既定 127.0.0.1:8787）へ GET /health → 続けて lookup 疎通 */
