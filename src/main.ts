@@ -66,6 +66,7 @@ import {
   checkProxyHealth,
   copyText,
   DEFAULT_LOCAL_PROXY_URL,
+  warmupProxyLookup,
   isProxyTargetOs,
   PI_KIOSK_APP_URL,
   postSystemControl,
@@ -214,13 +215,23 @@ const state: AppState = {
   },
 };
 
-/** 起動時 proxy ゲートの上限（既存の背面リトライ枠に合わせた目安） */
-const PROXY_READY_GATE_MS = 30_000;
+/** 照会ウォームアップ待ちの上限 */
+const PROXY_READY_GATE_MS = 60_000;
+/** 2画面時はパッド Chromium 起動が遅いので、往復確認まで長めに待つ */
+const PAD_READY_GATE_MS = 90_000;
+/** 単画面 PC でパッド未起動なら、短い猶予のあとパッド待ちを打ち切る */
+const PAD_OPTIONAL_GRACE_MS = 4_000;
 
 /** 管理メニューを開く直前の画面（Esc で戻る先） */
 let screenBeforeAdmin: Screen | null = null;
 /** 起動ゲート用タイマー（成功／解除でクリア） */
 let proxyReadyGateTimer: number | null = null;
+/** 照会ウォームアップ成功（200＋商品名） */
+let lookupWarmOk = false;
+/** パッド ready を受信した */
+let padReadyReceived = false;
+/** パッド待ちを必須にするか（2画面 or 既に ready 受信） */
+let padHandshakeRequired = false;
 /** いま DOM に出ている管理タブ（state 更新後のパッチでも旧タブを知るため） */
 let adminDomTab: AdminTab | null = null;
 /** タブごとのスクロール位置（切替後も戻せるようにする） */
@@ -833,6 +844,33 @@ async function runProxyHealthCheck(opts?: {
           "宅内API URL を保存し、外部DB補助を ON にしました（health＋lookup 確認済み）。";
       }
       state.statusNote = "プロキシに接続しました";
+    }
+    const warmed = await ensureLookupWarmup(
+      result.checkedUrl,
+      Boolean(result.yahoo),
+    );
+    if (!warmed) {
+      state.statusNote = "プロキシには届きましたが、商品照会の準備がまだです";
+      if (verbose) {
+        state.proxyGuideMessage =
+          "接続はできましたが、既知コードの照会がまだ成功していません。少し待って再確認してください。";
+      }
+      withSound(playError);
+      if (isBootReadyScreen()) {
+        if (
+          state.screen.id === "boot-ready" &&
+          state.screen.phase === "checking" &&
+          proxyReadyGateTimer == null
+        ) {
+          showBootReadyTimeout();
+        } else {
+          renderAvoidingScanInterrupt();
+        }
+      } else {
+        renderAvoidingScanInterrupt();
+      }
+      scheduleProxyReconnect();
+      return false;
     }
     withSound(playSuccess);
     if (isBootReadyScreen()) {
@@ -2036,7 +2074,9 @@ function dispatchCommand(cmd: AppCommand): void {
           dismissBootReadyGate();
         } else if (screen.phase === "timeout") {
           dismissBootReadyGate(
-            "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+            lookupWarmOk
+              ? undefined
+              : "仮の商品で遊べます（つながったら名前・価格を取り直します）",
           );
         }
         return;
@@ -2240,7 +2280,9 @@ function dispatchCommand(cmd: AppCommand): void {
           dismissBootReadyGate();
         } else if (screen.phase === "timeout") {
           dismissBootReadyGate(
-            "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+            lookupWarmOk
+              ? undefined
+              : "仮の商品で遊べます（つながったら名前・価格を取り直します）",
           );
         }
         return;
@@ -3068,14 +3110,64 @@ function isBootReadyScreen(): boolean {
 }
 
 /** proxy 成功を起動ゲートへ反映。ゲート外では何もしない */
+function detectExtendedDisplay(): boolean {
+  try {
+    const scr = window.screen as unknown as { isExtended?: boolean };
+    return Boolean(scr.isExtended);
+  } catch {
+    return false;
+  }
+}
+
+function refreshPadHandshakeRequired(): void {
+  if (isPhoneInputMode()) {
+    padHandshakeRequired = false;
+    return;
+  }
+  if (padReadyReceived || detectExtendedDisplay()) {
+    padHandshakeRequired = true;
+  }
+}
+
+function isPadHandshakeSatisfied(): boolean {
+  if (isPhoneInputMode()) return true;
+  if (!padHandshakeRequired) return true;
+  return padReadyReceived;
+}
+
+function canPromoteBootReady(): boolean {
+  return lookupWarmOk && isPadHandshakeSatisfied();
+}
+
+async function ensureLookupWarmup(
+  apiBaseUrl: string,
+  yahoo: boolean,
+): Promise<boolean> {
+  if (lookupWarmOk) return true;
+  const warm = await warmupProxyLookup(apiBaseUrl, yahoo);
+  lookupWarmOk = warm.ok;
+  return warm.ok;
+}
+
+function notePadReady(): void {
+  padReadyReceived = true;
+  refreshPadHandshakeRequired();
+  if (isBootReadyScreen()) promoteBootReadyIfNeeded();
+}
+
 function promoteBootReadyIfNeeded(): void {
   if (!isBootReadyScreen()) return;
+  refreshPadHandshakeRequired();
+  if (!canPromoteBootReady()) {
+    renderAvoidingScanInterrupt();
+    return;
+  }
   clearProxyReadyGateTimer();
   if (state.screen.id === "boot-ready" && state.screen.phase === "ready") {
     renderAvoidingScanInterrupt();
     return;
   }
-  state.statusNote = "プロキシに接続しました";
+  state.statusNote = "照会とパッドの準備ができました";
   setScreen({ id: "boot-ready", phase: "ready" });
 }
 
@@ -3085,7 +3177,11 @@ function showBootReadyTimeout(): void {
   if (state.screen.id === "boot-ready" && state.screen.phase === "ready") {
     return;
   }
-  state.statusNote = "プロキシにまだつながっていません";
+  if (lookupWarmOk && padHandshakeRequired && !padReadyReceived) {
+    state.statusNote = "パッドの準備がまだです";
+  } else {
+    state.statusNote = "プロキシにまだつながっていません";
+  }
   setScreen({ id: "boot-ready", phase: "timeout" });
 }
 
@@ -3105,12 +3201,19 @@ function inputModeShellClass(): string {
 
 function renderBootReadyPanel(phase: BootReadyPhase): string {
   if (phase === "checking") {
+    const waitPad = padHandshakeRequired && !padReadyReceived;
+    const waitLookup = !lookupWarmOk;
+    const heading = waitLookup ? R.tsunagaruWoMatsu() : R.padWoMatsu();
+    const detail = waitLookup
+      ? R.shoukaiWoTamesu()
+      : "操作パッドからの反応を確認しています";
+    const limit = waitPad || padHandshakeRequired ? "最大約90秒" : "最大約60秒";
     return `<div class="welcome-panel boot-ready-panel viewport-center-panel" role="status" aria-live="polite">
         <p class="brand-mark">ToyCashRegister</p>
         <p class="boot-ready-pulse" aria-hidden="true"></p>
-        <h1>${R.tsunagaruWoMatsu()}</h1>
-        <p class="lead">バーコード照会の準備を確認しています</p>
-        <p class="lead muted">しばらくお待ちください（最大約30秒）</p>
+        <h1>${heading}</h1>
+        <p class="lead">${detail}</p>
+        <p class="lead muted">しばらくお待ちください（${limit}）</p>
         <p class="lead muted boot-ready-adult-hint">${R.kanri()}キー <kbd>,</kbd> で設定を開けます</p>
       </div>`;
   }
@@ -3119,19 +3222,26 @@ function renderBootReadyPanel(phase: BootReadyPhase): string {
         <p class="brand-mark">ToyCashRegister</p>
         <p class="boot-ready-ok-mark" aria-hidden="true">✓</p>
         <h1>${R.junbiOk()}</h1>
-        <p class="lead">つながったので遊べます</p>
+        <p class="lead">照会と操作の準備ができたので遊べます</p>
         <div class="welcome-actions boot-ready-actions">
           <button type="button" class="btn primary start-btn boot-ready-start" id="btn-boot-start" data-nav="boot-start"><span class="start-btn-label">${R.hajimeru()}</span></button>
         </div>
         <p class="lead muted">Enter · ${R.sousa()}コード <code>TCR:CMD:START</code></p>
       </div>`;
   }
+  const padTimeout = lookupWarmOk && padHandshakeRequired && !padReadyReceived;
   return `<div class="welcome-panel boot-ready-panel viewport-center-panel">
       <p class="brand-mark">ToyCashRegister</p>
-      <h1>${R.madaTsunagatteInai()}</h1>
-      <p class="lead">${R.kariShouhin()}なら今から遊べます</p>
+      <h1>${padTimeout ? R.padWoMatsu() : R.madaTsunagatteInai()}</h1>
+      <p class="lead">${
+        padTimeout
+          ? "パッドなしでも遊べます。あとからパッドがつながることもあります"
+          : `${R.kariShouhin()}なら今から遊べます`
+      }</p>
       <div class="welcome-actions boot-ready-actions">
-        <button type="button" class="btn primary start-btn boot-ready-start" id="btn-boot-provisional" data-nav="boot-provisional"><span class="start-btn-label">${R.kariDeAsobu()}</span></button>
+        <button type="button" class="btn primary start-btn boot-ready-start" id="btn-boot-provisional" data-nav="boot-provisional"><span class="start-btn-label">${
+          padTimeout ? R.hajimeru() : R.kariDeAsobu()
+        }</span></button>
         <button type="button" class="btn" id="btn-boot-retry" data-nav="boot-retry">${R.mouIchidoKakunin()}</button>
       </div>
       <p class="lead muted boot-ready-adult-hint">つながっていないときは ${R.kanri()}（<kbd>,</kbd>）の設定で起動確認できます。<br />proxy を起動したあとは、パッドの proxy確認でもう一度できます。</p>
@@ -3280,11 +3390,14 @@ function wireWelcomeUi(): void {
   root.querySelector("#btn-boot-provisional")?.addEventListener("click", () => {
     void unlockAudio();
     dismissBootReadyGate(
-      "仮の商品で遊べます（つながったら名前・価格を取り直します）",
+      lookupWarmOk
+        ? undefined
+        : "仮の商品で遊べます（つながったら名前・価格を取り直します）",
     );
   });
   root.querySelector("#btn-boot-retry")?.addEventListener("click", () => {
     void unlockAudio();
+    lookupWarmOk = false;
     void runProxyHealthCheck({ verbose: false });
   });
   root.querySelector("#btn-start-bag")?.addEventListener("click", () => {
@@ -4090,6 +4203,15 @@ async function tryAutoConnectProxy(): Promise<boolean> {
     state.statusNote =
       "プロキシ接続中（Yahoo Client ID 未設定のため JAN 照会が失敗しやすいです）";
   }
+  const warmed = await ensureLookupWarmup(
+    result.checkedUrl,
+    Boolean(result.yahoo),
+  );
+  if (!warmed) {
+    state.statusNote = "プロキシには届きましたが、商品照会の準備がまだです";
+    scheduleProxyReconnect();
+    return false;
+  }
   return true;
 }
 
@@ -4108,12 +4230,18 @@ function resetProxyReconnectSchedule(): void {
 
 function scheduleProxyReconnect(): void {
   if (proxyReconnectTimer != null) return;
-  if (proxyReconnectAttempts >= PROXY_RECONNECT_DELAYS_MS.length) return;
-  const delay = PROXY_RECONNECT_DELAYS_MS[proxyReconnectAttempts]!;
+  const maxAttempts = isBootReadyScreen()
+    ? 16
+    : PROXY_RECONNECT_DELAYS_MS.length;
+  if (proxyReconnectAttempts >= maxAttempts) return;
+  const delay =
+    PROXY_RECONNECT_DELAYS_MS[
+      Math.min(proxyReconnectAttempts, PROXY_RECONNECT_DELAYS_MS.length - 1)
+    ]!;
   proxyReconnectTimer = window.setTimeout(() => {
     proxyReconnectTimer = null;
     void (async () => {
-      if (state.proxyHealth.status === "ok") return;
+      if (state.proxyHealth.status === "ok" && lookupWarmOk) return;
       proxyReconnectAttempts += 1;
       const result = await checkProxyHealth(state.settings.apiBaseUrl);
       if (!result.ok) {
@@ -4132,6 +4260,16 @@ function scheduleProxyReconnect(): void {
         lookup: result.lookup === true,
         error: null,
       };
+      const warmed = await ensureLookupWarmup(
+        result.checkedUrl,
+        Boolean(result.yahoo),
+      );
+      if (!warmed) {
+        state.statusNote = "プロキシには届きましたが、商品照会の準備がまだです";
+        scheduleProxyReconnect();
+        if (isBootReadyScreen()) renderAvoidingScanInterrupt();
+        return;
+      }
       state.statusNote = result.yahoo
         ? "宅内プロキシに接続しました（遅延起動）"
         : "宅内プロキシに接続（Yahoo Client ID 未設定のため照会は弱いことがあります）";
@@ -4308,20 +4446,36 @@ function renderBootLoading(): void {
 async function startProxyReadyGate(): Promise<void> {
   clearProxyReadyGateTimer();
   resetProxyReconnectSchedule();
+  lookupWarmOk = false;
+  refreshPadHandshakeRequired();
   state.statusNote = "プロキシの起動を確認しています";
   state.screen = { id: "boot-ready", phase: "checking" };
   render();
 
+  const gateMs = padHandshakeRequired ? PAD_READY_GATE_MS : PROXY_READY_GATE_MS;
   proxyReadyGateTimer = window.setTimeout(() => {
     proxyReadyGateTimer = null;
-    if (
-      state.screen.id === "boot-ready" &&
-      state.screen.phase === "checking" &&
-      state.proxyHealth.status !== "ok"
-    ) {
+    if (state.screen.id === "boot-ready" && state.screen.phase === "checking") {
+      if (canPromoteBootReady()) {
+        promoteBootReadyIfNeeded();
+        return;
+      }
       showBootReadyTimeout();
     }
-  }, PROXY_READY_GATE_MS);
+  }, gateMs);
+
+  if (!padHandshakeRequired && !isPhoneInputMode()) {
+    window.setTimeout(() => {
+      if (padReadyReceived) {
+        refreshPadHandshakeRequired();
+        promoteBootReadyIfNeeded();
+        return;
+      }
+      // 単画面でパッドが来なければ、パッド待ちは必須にしない
+      if (!detectExtendedDisplay()) padHandshakeRequired = false;
+      promoteBootReadyIfNeeded();
+    }, PAD_OPTIONAL_GRACE_MS);
+  }
 
   const ok = await tryAutoConnectProxy();
   if (ok) {
@@ -4378,6 +4532,9 @@ async function boot(): Promise<void> {
         return;
       }
       void runProxyHealthCheck({ verbose: false });
+    },
+    onPadReady: () => {
+      notePadReady();
     },
     // 別モニタのパッドキオスクは BroadcastChannel が届かないため proxy バスも購読
     proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,

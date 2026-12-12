@@ -366,6 +366,10 @@
          * パッド自身で /health を確認してから本体へも依頼する。
          * （未起動時は /api/pad 中継が空振りしやすいため、結果はここで出す）
          */
+        function sendPadReady() {
+          sendMsg({ v: 1, type: "pad-ready", t: Date.now() });
+        }
+
         function sendProxyCheck() {
           var btn = document.getElementById("btn-proxy-check");
           if (btn) btn.disabled = true;
@@ -510,6 +514,14 @@
           if (key.length === 1 && /^[0-9a-zA-Z]$/.test(key)) return true;
           return false;
         }
+
+        sendPadReady();
+        var readyTries = 0;
+        var readyTimer = window.setInterval(function () {
+          readyTries += 1;
+          sendPadReady();
+          if (readyTries >= 45) window.clearInterval(readyTimer);
+        }, 2000);
 
         document.addEventListener("keydown", function (e) {
           var navMap = {
