@@ -217,10 +217,10 @@ const state: AppState = {
 
 /** 照会ウォームアップ待ちの上限 */
 const PROXY_READY_GATE_MS = 60_000;
-/** 2画面時はパッド Chromium 起動が遅いので、往復確認まで長めに待つ */
+/** PC／キオスクはパッド Chromium 起動が遅いので、往復確認まで長めに待つ */
 const PAD_READY_GATE_MS = 90_000;
-/** 単画面 PC でパッド未起動なら、短い猶予のあとパッド待ちを打ち切る */
-const PAD_OPTIONAL_GRACE_MS = 4_000;
+/** スキャン照会の自動再試行間隔（設定の起動確認と同じく、失敗後にもう一度取る） */
+const ENRICH_RETRY_DELAYS_MS = [1200, 2500, 5000];
 
 /** 管理メニューを開く直前の画面（Esc で戻る先） */
 let screenBeforeAdmin: Screen | null = null;
@@ -230,7 +230,11 @@ let proxyReadyGateTimer: number | null = null;
 let lookupWarmOk = false;
 /** パッド ready を受信した */
 let padReadyReceived = false;
-/** パッド待ちを必須にするか（2画面 or 既に ready 受信） */
+/** pad-ready 受信回数（2回目で経路の継続を見る） */
+let padReadyCount = 0;
+/** pad-ready 後に /api/pad 受信が成功した */
+let padPollOkAfterReady = false;
+/** パッド待ちを必須にするか（スマホ以外） */
 let padHandshakeRequired = false;
 /** いま DOM に出ている管理タブ（state 更新後のパッチでも旧タブを知るため） */
 let adminDomTab: AdminTab | null = null;
@@ -766,6 +770,16 @@ function renderAvoidingScanInterrupt(): void {
   render();
 }
 
+function applyEnrichedProduct(updated: Product, statusNote: string): void {
+  state.cart = updateLineProduct(state.cart, updated);
+  if (state.lastProduct?.jan === updated.jan) {
+    state.lastProduct = updated;
+    state.statusNote = statusNote;
+  }
+  if (state.screen.id === "error") return;
+  renderAvoidingScanInterrupt();
+}
+
 /** 接続復旧後、直前の仮商品があれば再照会する */
 async function retryEnrichLastProductIfNeeded(): Promise<void> {
   const product = state.lastProduct;
@@ -773,13 +787,21 @@ async function retryEnrichLastProductIfNeeded(): Promise<void> {
   if (!state.settings.apiBaseUrl.trim()) return;
   const updated = await enrichProduct(product.jan, state.settings);
   if (!updated) return;
-  state.cart = updateLineProduct(state.cart, updated);
-  if (state.lastProduct?.jan === updated.jan) {
-    state.lastProduct = updated;
-    state.statusNote = "名前・価格を再取得しました";
+  applyEnrichedProduct(updated, "名前・価格を再取得しました");
+}
+
+/** スキャン直後の照会失敗時、同じ JAN を数回取り直す */
+async function retryEnrichScan(jan: string): Promise<Product | null> {
+  for (const delay of ENRICH_RETRY_DELAYS_MS) {
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, delay);
+    });
+    if (state.lastProduct?.jan !== jan) return null;
+    if (!state.lastProduct.provisional) return state.lastProduct;
+    const updated = await enrichProduct(jan, state.settings);
+    if (updated) return updated;
   }
-  if (state.screen.id === "error") return;
-  renderAvoidingScanInterrupt();
+  return null;
 }
 
 /**
@@ -1980,8 +2002,19 @@ function handleProductScan(raw: string): void {
     else render();
   }
 
-  // 裏で enrichment（失敗しても遊び継続）。設定は都度最新を参照
-  void enrichProduct(result.normalized, state.settings).then((updated) => {
+  // 裏で enrichment。失敗しても遊び継続し、同じ JAN を自動再試行する
+  void (async () => {
+    let updated = await enrichProduct(result.normalized, state.settings);
+    if (!updated) {
+      if (
+        state.settings.enrichmentEnabled &&
+        state.lastProduct?.jan === result.normalized
+      ) {
+        state.statusNote = "商品情報を再取得しています";
+        if (state.screen.id !== "error") renderAvoidingScanInterrupt();
+      }
+      updated = await retryEnrichScan(result.normalized);
+    }
     if (!updated) {
       if (
         state.settings.enrichmentEnabled &&
@@ -2002,16 +2035,8 @@ function handleProductScan(raw: string): void {
       }
       return;
     }
-    state.cart = updateLineProduct(state.cart, updated);
-    if (state.lastProduct?.jan === updated.jan) {
-      state.lastProduct = updated;
-      state.statusNote = "名前・価格を取得しました";
-    }
-    // 同一 JAN ダイアログ表示中は上書きしない（閉じたあとレジで見える）
-    if (state.screen.id === "error") return;
-    // 名前取得完了でも次のスキャン連打中なら remount しない
-    renderAvoidingScanInterrupt();
-  });
+    applyEnrichedProduct(updated, "名前・価格を取得しました");
+  })();
 }
 
 function dismissError(): void {
@@ -3109,30 +3134,23 @@ function isBootReadyScreen(): boolean {
   return state.screen.id === "boot-ready";
 }
 
-/** proxy 成功を起動ゲートへ反映。ゲート外では何もしない */
-function detectExtendedDisplay(): boolean {
-  try {
-    const scr = window.screen as unknown as { isExtended?: boolean };
-    return Boolean(scr.isExtended);
-  } catch {
-    return false;
-  }
-}
-
 function refreshPadHandshakeRequired(): void {
-  if (isPhoneInputMode()) {
-    padHandshakeRequired = false;
-    return;
-  }
-  if (padReadyReceived || detectExtendedDisplay()) {
-    padHandshakeRequired = true;
-  }
+  // スマホ以外はパッド操作が本線になり得るので、4秒で打ち切らない
+  padHandshakeRequired = !isPhoneInputMode();
 }
 
 function isPadHandshakeSatisfied(): boolean {
   if (isPhoneInputMode()) return true;
   if (!padHandshakeRequired) return true;
-  return padReadyReceived;
+  if (!padReadyReceived) return false;
+  // 1 return だけでなく、その後も受信が続いていること
+  return padReadyCount >= 2 || padPollOkAfterReady;
+}
+
+function notePadPollOk(): void {
+  if (!padReadyReceived) return;
+  padPollOkAfterReady = true;
+  if (isBootReadyScreen()) promoteBootReadyIfNeeded();
 }
 
 function canPromoteBootReady(): boolean {
@@ -3151,6 +3169,7 @@ async function ensureLookupWarmup(
 
 function notePadReady(): void {
   padReadyReceived = true;
+  padReadyCount += 1;
   refreshPadHandshakeRequired();
   if (isBootReadyScreen()) promoteBootReadyIfNeeded();
 }
@@ -3177,7 +3196,7 @@ function showBootReadyTimeout(): void {
   if (state.screen.id === "boot-ready" && state.screen.phase === "ready") {
     return;
   }
-  if (lookupWarmOk && padHandshakeRequired && !padReadyReceived) {
+  if (lookupWarmOk && padHandshakeRequired && !isPadHandshakeSatisfied()) {
     state.statusNote = "パッドの準備がまだです";
   } else {
     state.statusNote = "プロキシにまだつながっていません";
@@ -3201,13 +3220,12 @@ function inputModeShellClass(): string {
 
 function renderBootReadyPanel(phase: BootReadyPhase): string {
   if (phase === "checking") {
-    const waitPad = padHandshakeRequired && !padReadyReceived;
     const waitLookup = !lookupWarmOk;
     const heading = waitLookup ? R.tsunagaruWoMatsu() : R.padWoMatsu();
     const detail = waitLookup
       ? R.shoukaiWoTamesu()
       : "操作パッドからの反応を確認しています";
-    const limit = waitPad || padHandshakeRequired ? "最大約90秒" : "最大約60秒";
+    const limit = padHandshakeRequired ? "最大約90秒" : "最大約60秒";
     return `<div class="welcome-panel boot-ready-panel viewport-center-panel" role="status" aria-live="polite">
         <p class="brand-mark">ToyCashRegister</p>
         <p class="boot-ready-pulse" aria-hidden="true"></p>
@@ -3229,7 +3247,8 @@ function renderBootReadyPanel(phase: BootReadyPhase): string {
         <p class="lead muted">Enter · ${R.sousa()}コード <code>TCR:CMD:START</code></p>
       </div>`;
   }
-  const padTimeout = lookupWarmOk && padHandshakeRequired && !padReadyReceived;
+  const padTimeout =
+    lookupWarmOk && padHandshakeRequired && !isPadHandshakeSatisfied();
   return `<div class="welcome-panel boot-ready-panel viewport-center-panel">
       <p class="brand-mark">ToyCashRegister</p>
       <h1>${padTimeout ? R.padWoMatsu() : R.madaTsunagatteInai()}</h1>
@@ -4447,6 +4466,9 @@ async function startProxyReadyGate(): Promise<void> {
   clearProxyReadyGateTimer();
   resetProxyReconnectSchedule();
   lookupWarmOk = false;
+  padReadyReceived = false;
+  padReadyCount = 0;
+  padPollOkAfterReady = false;
   refreshPadHandshakeRequired();
   state.statusNote = "プロキシの起動を確認しています";
   state.screen = { id: "boot-ready", phase: "checking" };
@@ -4463,19 +4485,6 @@ async function startProxyReadyGate(): Promise<void> {
       showBootReadyTimeout();
     }
   }, gateMs);
-
-  if (!padHandshakeRequired && !isPhoneInputMode()) {
-    window.setTimeout(() => {
-      if (padReadyReceived) {
-        refreshPadHandshakeRequired();
-        promoteBootReadyIfNeeded();
-        return;
-      }
-      // 単画面でパッドが来なければ、パッド待ちは必須にしない
-      if (!detectExtendedDisplay()) padHandshakeRequired = false;
-      promoteBootReadyIfNeeded();
-    }, PAD_OPTIONAL_GRACE_MS);
-  }
 
   const ok = await tryAutoConnectProxy();
   if (ok) {
@@ -4535,6 +4544,9 @@ async function boot(): Promise<void> {
     },
     onPadReady: () => {
       notePadReady();
+    },
+    onProxyPollOk: () => {
+      notePadPollOk();
     },
     // 別モニタのパッドキオスクは BroadcastChannel が届かないため proxy バスも購読
     proxyBaseUrl: state.settings.apiBaseUrl.trim() || DEFAULT_LOCAL_PROXY_URL,

@@ -153,6 +153,8 @@ export type PadSubscriptionHandlers = {
   onProxyCheck?: () => void;
   /** パッド起動通知（往復確認） */
   onPadReady?: () => void;
+  /** proxy の /api/pad 受信が成功した（経路が生きている） */
+  onProxyPollOk?: () => void;
   /**
    * 別キオスク連携用 local_proxy ベース URL。
    * 空／未指定なら既定 127.0.0.1:8787（失敗しても BroadcastChannel は動く）。
@@ -255,6 +257,7 @@ export function subscribePadKeys(
       // サーバー側 20s ホールド＋余裕。無いとモバイル回線切替で fetch が永久待ちになりうる
       const res = await fetch(url, { signal: AbortSignal.timeout(25_000) });
       if (res.ok) {
+        handlers.onProxyPollOk?.();
         const data = (await res.json()) as {
           since?: number;
           messages?: unknown[];
