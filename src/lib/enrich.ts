@@ -84,6 +84,7 @@ async function fetchViaProxy(
     url.searchParams.set("jan", jan);
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
+      cache: "no-store",
       signal: AbortSignal.timeout(PROXY_LOOKUP_TIMEOUT_MS),
     });
     if (!res.ok) return null;

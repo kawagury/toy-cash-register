@@ -227,14 +227,15 @@ export async function probeProxyLookup(
 
 /**
  * 実在しやすいコードで 200＋商品名が返るまで試す。
- * Yahoo ありは JAN を先に、なしは ISBN（書籍 API）を先にする。
+ * Yahoo ありは JAN の 200 を必須（ISBN 成功だけでは完了にしない）。
+ * Yahoo なしは ISBN（書籍 API）を先にする。
  */
 export async function warmupProxyLookup(
   apiBaseUrl: string,
   yahoo: boolean,
 ): Promise<ProxyLookupProbeResult & { jan?: string }> {
   const codes = yahoo
-    ? [...LOOKUP_WARMUP_JANS, LOOKUP_WARMUP_ISBN]
+    ? [...LOOKUP_WARMUP_JANS]
     : [LOOKUP_WARMUP_ISBN, ...LOOKUP_WARMUP_JANS];
   let lastError = "照会の準備確認に失敗しました";
   for (let i = 0; i < codes.length; i++) {
@@ -248,6 +249,10 @@ export async function warmupProxyLookup(
     if (probe.status == null) {
       return { ok: false, error: lastError, jan };
     }
+  }
+  // Yahoo なしで JAN も ISBN もだめなら失敗。Yahoo ありは JAN 全滅で失敗。
+  if (!yahoo) {
+    return { ok: false, error: lastError };
   }
   return { ok: false, error: lastError };
 }
