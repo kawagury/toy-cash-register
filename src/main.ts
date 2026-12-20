@@ -480,6 +480,8 @@ function focusScan(): void {
   if (isAdminScreen()) return;
   // スマホモードはタップ操作優先（隠し input へ常時フォーカスしない）
   if (isPhoneInputMode()) return;
+  // 起動直後のスキャナは rAF 待ちだと先頭桁が落ちるので、すぐ戻す
+  hiddenInput?.focus({ preventScroll: true });
   requestAnimationFrame(() => {
     hiddenInput?.focus({ preventScroll: true });
   });
@@ -730,10 +732,17 @@ function updateScanBufferUi(): void {
 function bumpScanIdleClear(): void {
   if (scanTimer) window.clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
-    if (hiddenInput && document.activeElement === hiddenInput) {
-      clearScanDraft();
-    }
+    if (hasScanDraft()) clearScanDraft();
   }, 12_000);
+}
+
+/** 未確定バッファがあれば操作コード／JAN として確定する */
+function commitScanDraftIfAny(): boolean {
+  const v = (hiddenInput?.value || scanDraft).trim();
+  if (!v) return false;
+  clearScanDraft();
+  onScanLine(v);
+  return true;
 }
 
 /** スキャナ／手打ちバッファに未確定文字があるか */
@@ -978,17 +987,73 @@ function maybeCommitCommandDraft(): boolean {
 }
 
 function appendScanBufferChar(ch: string): void {
-  if (!hiddenInput) focusScan();
-  if (!hiddenInput) return;
-  setScanDraft(hiddenInput.value + ch);
+  // remount 中で input が無くても draft を正本として残す
+  const cur = hiddenInput?.value || scanDraft;
+  setScanDraft(cur + ch);
   bumpScanIdleClear();
   maybeCommitCommandDraft();
 }
 
 function scanBufferBackspace(): void {
-  if (!hiddenInput) return;
-  setScanDraft(hiddenInput.value.slice(0, -1));
+  const cur = hiddenInput?.value || scanDraft;
+  setScanDraft(cur.slice(0, -1));
   bumpScanIdleClear();
+}
+
+/**
+ * フォーカス位置に依存せず HID スキャナを拾う。
+ * 起動直後やボタンフォーカス中に先頭桁が落ちると「読めません」になる。
+ */
+function onScanHidCapture(e: KeyboardEvent): void {
+  if (isAdminScreen() || isPhoneInputMode()) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (e.key === "Enter") {
+    if (!hasScanDraft()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    commitScanDraftIfAny();
+    return;
+  }
+
+  if (e.key === "Backspace" && hasScanDraft()) {
+    if (state.screen.id === "cash" && state.screen.change === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scanBufferBackspace();
+    return;
+  }
+
+  if (!isScanBufferChar(e.key)) return;
+  if (e.repeat) return;
+  // 現金のお預かりはスキャンバッファへ入れない
+  if (
+    state.screen.id === "cash" &&
+    state.screen.change === null &&
+    /^\d$/.test(e.key)
+  ) {
+    return;
+  }
+  // バッファが空の A/C などはショートカットのまま
+  if (!hasScanDraft() && isShortcutLetterKey(e.key)) return;
+  if (
+    !hasScanDraft() &&
+    state.screen.id === "member-ask" &&
+    /^[yn]$/i.test(e.key)
+  ) {
+    return;
+  }
+  if (
+    !hasScanDraft() &&
+    state.screen.id === "cashless-select" &&
+    /^[12]$/.test(e.key)
+  ) {
+    return;
+  }
+
+  e.preventDefault();
+  e.stopPropagation();
+  appendScanBufferChar(e.key);
 }
 
 /**
@@ -2655,6 +2720,7 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.key === "Enter") {
     // スキャナバッファ確定は scan-input 側（stopPropagation）で処理
     e.preventDefault();
+    if (commitScanDraftIfAny()) return;
     handleEnterAction();
     return;
   }
@@ -4549,6 +4615,7 @@ async function boot(): Promise<void> {
   state.settings = loadSettings();
   state.statusNote = "プロキシの起動を確認しています";
 
+  document.addEventListener("keydown", onScanHidCapture, true);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("click", (e) => {
     void unlockAudio();
