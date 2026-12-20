@@ -741,6 +741,30 @@ function hasScanDraft(): boolean {
   return Boolean(scanDraft || hiddenInput?.value);
 }
 
+function isScanBufferChar(key: string): boolean {
+  return key.length === 1 && /^[0-9a-zA-Z:]$/.test(key);
+}
+
+/** 単独押しの 1 キー操作（操作コード途中の A/C などと区別する） */
+function isShortcutLetterKey(key: string): boolean {
+  return key.length === 1 && /^[acmqshx]$/i.test(key);
+}
+
+/**
+ * scan-input 以外にフォーカスがあるとき、HID スキャナの文字を取りこぼさない。
+ * TCR:CMD:SHUTDOWN の C が「全クリア」になると、店員解除後です、と出てしまう。
+ */
+function captureLooseScanKey(e: KeyboardEvent): boolean {
+  if (isAdminScreen() || isPhoneInputMode()) return false;
+  if (!isScanBufferChar(e.key)) return false;
+  if (document.activeElement === hiddenInput) return false;
+  // バッファが空の A/C などは従来どおりショートカット
+  if (!hasScanDraft() && isShortcutLetterKey(e.key)) return false;
+  e.preventDefault();
+  appendScanBufferChar(e.key);
+  return true;
+}
+
 /**
  * JAN／操作コード入力中だけ 1 キーショートカットを抑止する。
  * 端切れバッファがあるだけで `,`（設定）まで潰すと、キーがバッファに吸い込まれて行き詰まる。
@@ -2579,6 +2603,12 @@ function onScanLine(text: string): void {
 function onKeyDown(e: KeyboardEvent): void {
   // 設定フォーム入力中はショートカットを抑止
   const target = e.target as HTMLElement | null;
+  const looseScan =
+    !isAdminScreen() &&
+    !isPhoneInputMode() &&
+    isScanBufferChar(e.key) &&
+    document.activeElement !== hiddenInput &&
+    (hasScanDraft() || !isShortcutLetterKey(e.key));
   if (
     target &&
     (target.tagName === "INPUT" ||
@@ -2591,7 +2621,8 @@ function onKeyDown(e: KeyboardEvent): void {
       e.preventDefault();
       dispatchCommand("UNDO");
     }
-    return;
+    // はじめるボタン等にフォーカスが残っていても、スキャナ文字は捨てない
+    if (!looseScan) return;
   }
 
   void unlockAudio();
@@ -2681,8 +2712,18 @@ function onKeyDown(e: KeyboardEvent): void {
     return;
   }
 
+  // フォーカスが外れていても TCR:CMD:… の途中文字はショートカットにしない
+  if (captureLooseScanKey(e)) {
+    return;
+  }
+
   // 操作コード／JAN の入力中は 1 キーショートカットを抑止（TCR:CMD:CHECKOUT の A/C など）
   if (shouldBlockShortcutsForScanDraft()) {
+    // scan-input 非フォーカス時はここで落とさず、取りこぼしをバッファへ入れる
+    if (document.activeElement !== hiddenInput && isScanBufferChar(e.key)) {
+      e.preventDefault();
+      appendScanBufferChar(e.key);
+    }
     return;
   }
 

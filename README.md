@@ -12,7 +12,7 @@
 
 ## バージョン
 
-現行: **0.21.9**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
+現行: **0.21.10**（画面フッターの `v…` と `package.json` の `version` を一致させます）。
 変更の都度 semver を上げてください。
 
 ## 主な機能
@@ -167,7 +167,7 @@ TCR_KIOSK_OUTPUT=HDMI-A-2 TCR_PAD_OUTPUT=DSI-1 \
 
 | やり方 | 操作 |
 | --- | --- |
-| 操作コード | `TCR:CMD:SHUTDOWN`（TOP／待ち受け含む各画面で確認ダイアログ。Enter／再読取ではい・Esc でいいえ。失敗はダイアログ内表示。localhost proxy 必須） |
+| 操作コード | `TCR:CMD:SHUTDOWN`（TOP／待ち受け含む各画面で確認ダイアログ。店員解除は不要。Enter／再読取ではい・Esc でいいえ。失敗はダイアログ内表示。localhost proxy 必須） |
 | 管理メニュー | 「キオスクを閉じる」「シャットダウン」（`,` で管理へ。localhost proxy 必須） |
 | キーボード | `Alt`+`F4`（フォーカス中のキオスクを閉じる。dual なら本体とパッドそれぞれ） |
 | ターミナル／SSH | `pkill -f chromium`（本体＋パッドまとめて終了） |
