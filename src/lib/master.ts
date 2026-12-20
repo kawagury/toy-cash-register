@@ -76,6 +76,29 @@ export function getProduct(jan: string): Product | null {
   return map[jan] ?? null;
 }
 
+const SAVED_LOOKUP_SOURCES: ReadonlySet<ProductSource> = new Set([
+  "yahoo",
+  "openfoodfacts",
+  "openlibrary",
+  "googlebooks",
+]);
+
+/** 実名があり、プロキシ不通でも仮商品に戻さない */
+export function isLookupReadyProduct(
+  product: Product | null | undefined,
+): product is Product {
+  if (!product || product.provisional) return false;
+  const name = product.name.trim();
+  return Boolean(name) && name !== "未登録商品";
+}
+
+/** 外部照会で保存した名前・価格か（控えめな「保存データ」表示用） */
+export function isSavedLookupProduct(
+  product: Product | null | undefined,
+): boolean {
+  return isLookupReadyProduct(product) && SAVED_LOOKUP_SOURCES.has(product.source);
+}
+
 export function upsertProduct(product: Product): Product {
   const map = loadRaw();
   const next = { ...product, updated_at: nowIso() };

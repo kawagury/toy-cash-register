@@ -1088,6 +1088,14 @@ ruby.rb rp {
   width: fit-content;
 }
 
+/* 前回照会の保存データを使っているとき。仮商品バッジより弱く出す */
+.saved-data {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(61, 95, 84, 0.58);
+  letter-spacing: 0.02em;
+}
+
 .lines {
   flex: 1 1 0;
   min-height: 5rem;

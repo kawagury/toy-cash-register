@@ -24,6 +24,8 @@ import {
   createProvisional,
   deleteProduct,
   getProduct,
+  isLookupReadyProduct,
+  isSavedLookupProduct,
   listProducts,
   saveManualProduct,
   seedDemoProducts,
@@ -176,6 +178,8 @@ type ProxyHealthUi = {
 interface AppState {
   cart: CartState;
   lastProduct: Product | null;
+  /** 直前スキャンが外部照会の保存データを使っている */
+  lastProductUsedSaved: boolean;
   flash: "ok" | "error" | null;
   screen: Screen;
   settings: AppSettings;
@@ -196,6 +200,7 @@ const root = document.querySelector<HTMLDivElement>("#app")!;
 const state: AppState = {
   cart: emptyCart(),
   lastProduct: null,
+  lastProductUsedSaved: false,
   flash: null,
   screen: { id: "idle" },
   settings: { ...DEFAULT_SETTINGS },
@@ -803,24 +808,49 @@ function renderAvoidingScanInterrupt(): void {
   render();
 }
 
+function clearLastProduct(): void {
+  state.lastProduct = null;
+  state.lastProductUsedSaved = false;
+}
+
 function applyEnrichedProduct(updated: Product, statusNote: string): void {
   state.cart = updateLineProduct(state.cart, updated);
   if (state.lastProduct?.jan === updated.jan) {
     state.lastProduct = updated;
+    state.lastProductUsedSaved = false;
     state.statusNote = statusNote;
   }
   if (state.screen.id === "error") return;
   renderAvoidingScanInterrupt();
 }
 
+/** 保存データ表示中なら、接続復旧後に静かに名前・価格を取り直す */
+async function refreshSavedLastProductIfNeeded(): Promise<void> {
+  const product = state.lastProduct;
+  if (!product || !state.lastProductUsedSaved) return;
+  if (!state.settings.enrichmentEnabled) return;
+  const updated = await enrichProduct(product.jan, state.settings);
+  if (!updated) return;
+  if (state.lastProduct?.jan !== product.jan) return;
+  const changed =
+    updated.name !== product.name || updated.price !== product.price;
+  applyEnrichedProduct(
+    updated,
+    changed ? "名前・価格を更新しました" : state.statusNote,
+  );
+}
+
 /** 接続復旧後、直前の仮商品があれば再照会する */
 async function retryEnrichLastProductIfNeeded(): Promise<void> {
   const product = state.lastProduct;
-  if (!product?.provisional) return;
-  if (!state.settings.apiBaseUrl.trim()) return;
-  const updated = await enrichProduct(product.jan, state.settings);
-  if (!updated) return;
-  applyEnrichedProduct(updated, "名前・価格を再取得しました");
+  if (product?.provisional) {
+    if (!state.settings.apiBaseUrl.trim()) return;
+    const updated = await enrichProduct(product.jan, state.settings);
+    if (!updated) return;
+    applyEnrichedProduct(updated, "名前・価格を再取得しました");
+    return;
+  }
+  await refreshSavedLastProductIfNeeded();
 }
 
 /** スキャン直後の照会失敗時、同じ JAN を数回取り直す */
@@ -1281,7 +1311,7 @@ function goIdle(): void {
   screenBeforeAdmin = null;
   adminDomTab = null;
   state.cart = clearCart();
-  state.lastProduct = null;
+  clearLastProduct();
   state.memberId = null;
   state.masterEditJan = null;
   state.masterMessage = "";
@@ -1305,7 +1335,7 @@ function goThanks(opts?: { change?: number }): void {
   screenBeforeAdmin = null;
   adminDomTab = null;
   state.cart = clearCart();
-  state.lastProduct = null;
+  clearLastProduct();
   state.memberId = null;
   state.masterEditJan = null;
   state.masterMessage = "";
@@ -1945,12 +1975,13 @@ function makeBagProduct(priceYen: number): Product {
 function startSession(opts?: { withBag?: boolean }): void {
   staffAssistUnlocked = false;
   state.cart = clearCart();
-  state.lastProduct = null;
+  clearLastProduct();
   state.memberId = null;
   if (opts?.withBag) {
     const bag = makeBagProduct(state.settings.bagPriceYen);
     state.cart = addProduct(state.cart, bag);
     state.lastProduct = bag;
+    state.lastProductUsedSaved = false;
     state.statusNote = `レジ袋（${formatYen(bag.price)}）を追加しました。ポイントカードの有無を確認してください`;
   } else {
     state.statusNote = "ポイントカードの有無を確認してください";
@@ -2062,13 +2093,21 @@ function handleProductScan(raw: string): void {
   );
 
   let product = getProduct(result.normalized);
+  const cachedReady = isLookupReadyProduct(product);
   if (!product) {
     product = createProvisional(result.normalized);
     state.statusNote = "未登録商品を仮登録しました";
+    state.lastProductUsedSaved = false;
+  } else if (product.provisional) {
+    state.statusNote = "仮登録の商品です";
+    state.lastProductUsedSaved = false;
+  } else if (isSavedLookupProduct(product)) {
+    // 一度照会できた JAN はマスタを使い、失敗扱いにしない
+    state.statusNote = "保存した商品情報を使いました";
+    state.lastProductUsedSaved = true;
   } else {
-    state.statusNote = product.provisional
-      ? "仮登録の商品です"
-      : "商品を登録しました";
+    state.statusNote = "商品を登録しました";
+    state.lastProductUsedSaved = false;
   }
 
   state.cart = addProduct(state.cart, product);
@@ -2091,8 +2130,26 @@ function handleProductScan(raw: string): void {
     else render();
   }
 
-  // 裏で enrichment。失敗しても遊び継続し、同じ JAN を自動再試行する
+  // 裏で enrichment。取得済みなら失敗表示せず、仮商品だけ再試行する
   void (async () => {
+    if (cachedReady) {
+      if (!state.settings.enrichmentEnabled) return;
+      const proxyConfigured = Boolean(state.settings.apiBaseUrl.trim());
+      // プロキシ不通が分かっているときは待たず、保存データを維持する
+      if (proxyConfigured && state.proxyHealth.status === "fail") return;
+      const updated = await enrichProduct(result.normalized, state.settings);
+      if (!updated) return;
+      if (state.lastProduct?.jan !== result.normalized) return;
+      const previous = product;
+      const changed =
+        updated.name !== previous.name || updated.price !== previous.price;
+      applyEnrichedProduct(
+        updated,
+        changed ? "名前・価格を更新しました" : state.statusNote,
+      );
+      return;
+    }
+
     let updated = await enrichProduct(result.normalized, state.settings);
     if (!updated) {
       if (
@@ -2332,7 +2389,7 @@ function dispatchCommand(cmd: AppCommand): void {
       }
       if (screen.id === "confirm-clear") {
         state.cart = clearCart();
-        state.lastProduct = null;
+        clearLastProduct();
         state.statusNote = "カートをクリアしました";
         goRegister();
         return;
@@ -2421,7 +2478,7 @@ function dispatchCommand(cmd: AppCommand): void {
           return;
         }
         state.cart = clearCart();
-        state.lastProduct = null;
+        clearLastProduct();
         state.statusNote = "カートをクリアしました";
         goRegister();
       } else if (screen.id === "confirm-abort") {
@@ -2554,7 +2611,7 @@ function beginCashlessProcessing(): void {
       lines: cartSnapshot,
     });
     state.cart = clearCart();
-    state.lastProduct = null;
+    clearLastProduct();
     state.memberId = null;
     state.statusNote =
       mode === "cpm"
@@ -3848,6 +3905,11 @@ function render(): void {
                 <span>${R.tanika()} <strong>${formatYen(product.price)}</strong></span>
                 <span>JAN ${escapeHtml(product.jan)}</span>
                 ${product.provisional ? `<span class="badge">${R.kariShouhin()}</span>` : ""}
+                ${
+                  !product.provisional && state.lastProductUsedSaved
+                    ? `<span class="saved-data">${R.hozonData()}</span>`
+                    : ""
+                }
               </div>`
             : `<div class="product-meta"><span>${
                 isPhoneInputMode()
@@ -4004,7 +4066,7 @@ function wireRemoveLineUi(): void {
       state.statusNote = `${name} を1点取り消しました`;
       withSound(playSuccess);
       if (state.cart.lines.length === 0) {
-        state.lastProduct = null;
+        clearLastProduct();
         goRegister();
         return;
       }
